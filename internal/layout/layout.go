@@ -1,0 +1,63 @@
+// Package layout knows where Claude Code and claude-swap keep their files.
+package layout
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Layout resolves paths from a home directory.
+//
+// It deliberately ignores CLAUDE_CONFIG_DIR: sy may be started from inside a
+// session, and must still see every account.
+type Layout struct {
+	home     string
+	swapRoot string
+}
+
+// New returns the layout for home. As in claude-swap, a leading ~ in xdgDataHome
+// is expanded, and a relative path is ignored.
+func New(home, xdgDataHome string) Layout {
+	data := filepath.Join(home, ".local", "share")
+	if rest, ok := strings.CutPrefix(xdgDataHome, "~"); ok && (rest == "" || rest[0] == '/') {
+		xdgDataHome = home + rest
+	}
+	if filepath.IsAbs(xdgDataHome) {
+		data = xdgDataHome
+	}
+	return Layout{home: home, swapRoot: filepath.Join(data, "claude-swap")}
+}
+
+// ClaudeDir is the configuration directory of the default login.
+func (l Layout) ClaudeDir() string { return filepath.Join(l.home, ".claude") }
+
+// Projects holds the transcripts, which claude-swap shares between accounts.
+func (l Layout) Projects() string { return filepath.Join(l.ClaudeDir(), "projects") }
+
+// Settings is the user settings file.
+func (l Layout) Settings() string { return filepath.Join(l.ClaudeDir(), "settings.json") }
+
+// SwapAccounts is the claude-swap account list. It contains no credentials.
+func (l Layout) SwapAccounts() string { return filepath.Join(l.swapRoot, "sequence.json") }
+
+// ConfigDirs returns the default configuration directory followed by one
+// directory per claude-swap profile. Having no profile is not an error.
+func (l Layout) ConfigDirs() ([]string, error) {
+	dirs := []string{l.ClaudeDir()}
+	root := filepath.Join(l.swapRoot, "sessions")
+	entries, err := os.ReadDir(root)
+	if os.IsNotExist(err) {
+		return dirs, nil
+	}
+	if err != nil {
+		return dirs, fmt.Errorf("list claude-swap profiles: %w", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			dirs = append(dirs, filepath.Join(root, e.Name()))
+		}
+	}
+	return dirs, nil
+}
