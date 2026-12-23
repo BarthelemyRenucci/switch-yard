@@ -19,7 +19,7 @@ func TestUsage(t *testing.T) {
 	if code, out, _ := sy("help"); code != 0 || out != usage {
 		t.Errorf("help: got %d, %q", code, out)
 	}
-	for _, args := range [][]string{{}, {"nope"}, {"doctor", "extra"}} {
+	for _, args := range [][]string{{"nope"}, {"doctor", "extra"}, {"-a"}, {"-z"}, {"-a", "1", "prompt"}, {"_status", "x", "0"}} {
 		if code, out, errOut := sy(args...); code != 2 || out != "" || errOut != usage {
 			t.Errorf("%v: got %d, %q, %q", args, code, out, errOut)
 		}

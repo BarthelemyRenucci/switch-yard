@@ -71,7 +71,8 @@ func TestReadAllFields(t *testing.T) {
 	}
 	want := session.Live{PID: 10, ID: "abc", CWD: "/work/démo app", Name: "Fix login",
 		Status: session.StatusWaiting, WaitingFor: "permission prompt",
-		Kind: "interactive", Entrypoint: "cli", StartedAt: time.UnixMilli(1700000000123)}
+		Kind: "interactive", Entrypoint: "cli", StartedAt: time.UnixMilli(1700000000123),
+		ConfigDir: f.dirs[0]}
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
@@ -85,7 +86,8 @@ func TestReadMergesConfigDirs(t *testing.T) {
 	f.entry(1, "11.json", valid(11, "2"))
 
 	got, err := f.read()
-	if err != nil || len(got) != 2 || got[0].PID != 10 || got[1].PID != 11 {
+	if err != nil || len(got) != 2 || got[0].PID != 10 || got[1].PID != 11 ||
+		got[0].ConfigDir != f.dirs[0] || got[1].ConfigDir != f.dirs[1] {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }

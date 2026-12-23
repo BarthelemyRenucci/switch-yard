@@ -20,14 +20,20 @@ const (
 // Output runs a program without a shell and returns its standard output. The
 // error includes what the program wrote to standard error.
 func Output(ctx context.Context, name string, args ...string) (string, error) {
-	return output(ctx, timeout, grace, name, args...)
+	return output(ctx, timeout, grace, nil, name, args...)
 }
 
-func output(ctx context.Context, timeout, grace time.Duration, name string, args ...string) (string, error) {
+// OutputEnv is Output with an explicit environment.
+func OutputEnv(ctx context.Context, env []string, name string, args ...string) (string, error) {
+	return output(ctx, timeout, grace, env, name, args...)
+}
+
+func output(ctx context.Context, timeout, grace time.Duration, env []string, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.WaitDelay = grace
+	cmd.Env = env // nil means the environment of sy
 	out, err := cmd.Output()
 	if err == nil || errors.Is(err, exec.ErrWaitDelay) { // the program itself succeeded
 		return string(out), nil

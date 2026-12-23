@@ -1,0 +1,551 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The test binary doubles as sy, so that tmux can call it back.
+func TestMain(m *testing.M) {
+	if os.Getenv("SY_TEST_AS_BINARY") == "1" {
+		main()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+// fakeCswap records what it received, registers itself like Claude Code would,
+// then echoes its input.
+const fakeCswap = `#!/bin/sh
+if [ "$1" = map ]; then [ -e "$HOME/map-fails" ] && exit 1; printf '%s\n' "$2|$3" >> "$HOME/log/map"; exit; fi
+if [ "$2" = 9 ]; then echo 'no such account' >&2; exit 3; fi
+printf '%s\n' "$@" > "$HOME/log/args.$$"
+env > "$HOME/log/env.$$"
+start=$(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)
+mkdir -p "$HOME/.claude/sessions"
+printf '{"pid":%s,"procStart":"%s","sessionId":"s","cwd":"%s","name":"title #(touch %s/log/pwned)","status":"waiting"}' \
+  $$ "$start" "$HOME/repo" "$HOME" > "$HOME/.claude/sessions/$$.json"
+pwd > "$HOME/log/pwd.$$"
+stty raw -echo
+exec cat -v
+`
+
+type world struct {
+	t    *testing.T
+	self string // path of sy
+	home string
+	env  []string
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	home, err := os.MkdirTemp("", "sy") // short: socket paths are limited to 108 bytes
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &world{t: t, self: self, home: home}
+	for name, content := range map[string]string{
+		"bin/cswap": fakeCswap,
+		"log/.keep": "", "run/.keep": "", "tmp/.keep": "", "repo/.git/HEAD": "",
+		".claude.json":                           `{"oauthAccount":{"accountUuid":"u2"}}`,
+		".local/share/claude-swap/sequence.json": `{"accounts":{"1":{"email":"a@example.com","uuid":"u1"},"2":{"email":"b@example.com","uuid":"u2"}}}`,
+	} {
+		w.write(name, content)
+	}
+	w.env = []string{"HOME=" + home, "TMUX_TMPDIR=" + home, "XDG_RUNTIME_DIR=" + home + "/run", "SY_TEST_AS_BINARY=1",
+		"TMPDIR=" + home + "/tmp",
+		"PATH=" + home + "/bin:" + os.Getenv("PATH"), "LANG=C.UTF-8", "TERM=xterm-256color", "SHELL=/bin/sh",
+		"GOCOVERDIR=" + home}
+	t.Cleanup(func() {
+		_, _ = w.try("tmux", "-L", "outer", "kill-server")
+		_, _ = w.try("tmux", "-L", "switch-yard", "kill-server")
+		os.RemoveAll(home)
+	})
+	return w
+}
+
+func (w *world) write(name, content string) {
+	w.t.Helper()
+	path := filepath.Join(w.home, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func (w *world) try(name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	cmd.Env = w.env
+	out, err := cmd.CombinedOutput()
+	return strings.TrimRight(string(out), "\n"), err
+}
+
+// outer drives the terminals; inner is the server of sy.
+func (w *world) outer(args ...string) string { w.t.Helper(); return w.must("outer", args) }
+func (w *world) inner(args ...string) string { w.t.Helper(); return w.must("switch-yard", args) }
+
+func (w *world) must(socket string, args []string) string {
+	w.t.Helper()
+	out, err := w.try("tmux", append([]string{"-f", "/dev/null", "-L", socket}, args...)...)
+	if err != nil {
+		w.t.Fatalf("tmux -L %s %q: %v\n%s", socket, args, err, out)
+	}
+	return out
+}
+
+// terminal runs sy in a new terminal and returns its name.
+func (w *world) terminal(dir string, extraEnv []string, args ...string) string {
+	w.t.Helper()
+	cmd := append([]string{"new-session", "-d", "-P", "-F", "#{pane_id}", "-x", "100", "-y", "30", "--",
+		"env", "-C", dir, "-u", "TMUX"}, extraEnv...)
+	cmd = append(append(cmd, w.self), args...)
+	for i, arg := range cmd {
+		if rest, ok := strings.CutSuffix(arg, ";"); ok {
+			cmd[i] = rest + `\;` // tmux takes a final ";" as a command separator
+		}
+	}
+	return w.outer(cmd...)
+}
+
+// keepTerminals leaves the last output of sy on screen after it exits.
+func (w *world) keepTerminals() {
+	w.t.Helper()
+	w.outer("new-session", "-d", "--", "sleep", "60")
+	w.outer("set-option", "-g", "remain-on-exit", "on")
+	w.outer("set-option", "-g", "remain-on-exit-format", "") // the default scrolls a line away
+}
+
+func (w *world) screen(terminal string) string { return w.outer("capture-pane", "-p", "-t", terminal) }
+
+func (w *world) eventually(what string, ok func() bool) {
+	w.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	servers, _ := w.try("tmux", "-L", "switch-yard", "list-panes", "-a", "-F",
+		"#{session_id} dead=#{pane_dead} status=#{pane_dead_status} signal=#{pane_dead_signal} remain=#{remain-on-exit} #{pane_start_command}")
+	screens, _ := w.try("sh", "-c", `for p in $(tmux -L outer list-panes -a -F '#{pane_id}'); do echo "== $p"; tmux -L outer capture-pane -p -t $p; done`)
+	w.t.Fatalf("timed out: %s\nsessions:\n%s\nterminals:\n%s", what, servers, screens)
+}
+
+// logs returns the content of every log file of one kind, oldest process first.
+func (w *world) logs(kind string) []string {
+	files, _ := filepath.Glob(filepath.Join(w.home, "log", kind+"*"))
+	var all []string
+	for _, f := range files {
+		data, _ := os.ReadFile(f)
+		all = append(all, string(data))
+	}
+	return all
+}
+
+func (w *world) started(n int) {
+	w.t.Helper()
+	w.eventually(fmt.Sprintf("%d sessions started", n), func() bool { return len(w.logs("pwd.")) == n })
+}
+
+func (w *world) noTemporaryFiles() {
+	w.t.Helper()
+	w.eventually("temporary files removed", func() bool {
+		requests, _ := filepath.Glob(filepath.Join(w.home, "run", "switch-yard-*"))
+		configs, _ := filepath.Glob(filepath.Join(w.home, "tmp", "switch-yard-*"))
+		return len(requests)+len(configs) == 0
+	})
+}
+
+func (w *world) sessions() []string {
+	out, _ := w.try("tmux", "-L", "switch-yard", "list-sessions", "-F", "#{session_id}")
+	if !strings.HasPrefix(out, "$") {
+		return nil // no server
+	}
+	return strings.Fields(out)
+}
+
+func (w *world) shown() map[string]string {
+	shown := map[string]string{}
+	for line := range strings.Lines(w.inner("list-clients", "-F", "#{client_name} #{session_id}")) {
+		client, id, _ := strings.Cut(strings.TrimSpace(line), " ")
+		shown[client] = id
+	}
+	return shown
+}
+
+func TestLaunch(t *testing.T) {
+	w := newWorld(t)
+	// tmux expands formats, and shells split words: neither may touch the path.
+	dir := filepath.Join(w.home, "repo", `a b 'é" #{pid} #(touch pwned) $HOME;`)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w.keepTerminals()
+	term := w.terminal(dir, []string{"CLAUDE_CONFIG_DIR=/other", "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=x", "TOKEN=from caller"},
+		"-a", "2", "--", "--model", "x y", "$HOME;")
+	w.started(1)
+
+	if got, want := w.logs("args.")[0], "run\n2\n--\n--model\nx y\n$HOME;\n"; got != want {
+		t.Errorf("arguments: got %q, want %q", got, want)
+	}
+	if got := w.logs("pwd.")[0]; got != dir+"\n" {
+		t.Errorf("directory: got %q, want %q", got, dir)
+	}
+	env := "\n" + w.logs("env.")[0]
+	for _, want := range []string{"\nTOKEN=from caller\n", "\nTERM=tmux-256color\n", "\nTMUX="} {
+		if !strings.Contains(env, want) {
+			t.Errorf("environment lacks %q", want)
+		}
+	}
+	for _, unwanted := range []string{"\nCLAUDE", "\nSY_BIN="} {
+		if strings.Contains(env, unwanted) {
+			t.Errorf("environment contains %q", unwanted)
+		}
+	}
+	w.noTemporaryFiles()
+	w.eventually("attached", func() bool { return len(w.shown()) == 1 })
+	w.inner("detach-client", "-s", "$0")
+	w.eventually("detached", func() bool { return strings.Contains(w.screen(term), "[detached") })
+	if screen := w.screen(term); strings.Contains(screen, "warning") {
+		t.Errorf("unexpected warning:\n%s", screen)
+	}
+	term = w.outer("new-session", "-d", "-P", "-F", "#{pane_id}", "-x", "100", "-y", "30", "--",
+		"env", "-u", "TMUX", "tmux", "-L", "switch-yard", "attach")
+
+	// The pane process is the one Claude Code registers, so the bar finds it.
+	w.eventually("status bar", func() bool { return strings.Contains(w.screen(term), "title #(touch") })
+	if screen := w.screen(term); !strings.Contains(screen, "repo │ 2 b@example.com") {
+		t.Errorf("status bar:\n%s", screen)
+	}
+	if found, _ := filepath.Glob(filepath.Join(w.home, "*", "pwned")); len(found) > 0 {
+		t.Errorf("text was executed as a command: %v", found)
+	}
+}
+
+// A later session must get the environment of its own shell, not of the server.
+func TestEnvironmentIsPerLaunch(t *testing.T) {
+	w := newWorld(t)
+	w.terminal(w.home, []string{"MARK=first"}, "-a", "1")
+	w.started(1)
+	w.terminal(w.home, []string{"MARK=second"}, "-a", "1")
+	w.started(2)
+	all := strings.Join(w.logs("env."), "")
+	if strings.Count(all, "MARK=first\n") != 1 || strings.Count(all, "MARK=second\n") != 1 {
+		t.Errorf("got:\n%s", all)
+	}
+}
+
+func TestSwitchBetweenSessions(t *testing.T) {
+	w := newWorld(t)
+	first := w.terminal(w.home, nil, "-a", "1")
+	w.started(1)
+	w.terminal(w.home, nil, "-a", "2")
+	w.started(2)
+	w.eventually("two terminals", func() bool { return len(w.shown()) == 2 })
+	before := w.shown()
+	client := w.outer("display-message", "-p", "-t", first, "#{pane_tty}")
+
+	for _, key := range []string{"Right", "Left"} {
+		was := w.shown()[client]
+		w.outer("send-keys", "-t", first, "C-x", key)
+		w.eventually("C-x "+key, func() bool { return w.shown()[client] != was })
+		for c, id := range w.shown() {
+			if c != client && id != before[c] {
+				t.Errorf("C-x %s moved another terminal", key)
+			}
+		}
+	}
+
+	// Closing a terminal ends nothing.
+	w.outer("kill-pane", "-t", first)
+	w.eventually("terminal closed", func() bool { return len(w.shown()) == 1 })
+	if n := len(strings.Split(w.inner("list-sessions"), "\n")); n != 2 {
+		t.Errorf("got %d sessions, want 2", n)
+	}
+}
+
+func TestNewSessionBeside(t *testing.T) {
+	w := newWorld(t)
+	dir := filepath.Join(w.home, "repo", "x 'y' #{pid}")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// tmux and a shell both see the path of sy.
+	binary, err := os.ReadFile(w.self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.write(`bin/it's "sy" #{pid} $HOME/sy`, string(binary))
+	w.self = filepath.Join(w.home, `bin/it's "sy" #{pid} $HOME/sy`)
+
+	term := w.terminal(dir, []string{"MARK=kept"}, "-a", "1")
+	w.started(1)
+	// A second terminal on the same session must not move.
+	otherPane := w.outer("new-session", "-d", "-P", "-F", "#{pane_id}", "--", "env", "-u", "TMUX", "tmux", "-L", "switch-yard", "attach")
+	other := w.outer("display-message", "-p", "-t", otherPane, "#{pane_tty}")
+	w.eventually("attached", func() bool { return len(w.shown()) == 2 })
+	client := w.outer("display-message", "-p", "-t", term, "#{pane_tty}")
+	w.outer("send-keys", "-t", term, "C-x", "C-f")
+	w.eventually("question", func() bool { return strings.Contains(w.screen(term), "Account number:") })
+	w.outer("send-keys", "-t", term, "2", "Enter")
+	w.eventually("second question", func() bool { return strings.Contains(w.screen(term), "Always use it") })
+	// Without a named client, tmux would act on the last one used: make it the
+	// other terminal. tmux compares whole seconds.
+	time.Sleep(1100 * time.Millisecond)
+	w.outer("send-keys", "-t", otherPane, "x")
+	w.eventually("the other terminal is the last used", func() bool {
+		return w.inner("display-message", "-p", "-c", other, "#{client_activity}") >
+			w.inner("display-message", "-p", "-c", client, "#{client_activity}")
+	})
+	w.outer("send-keys", "-t", term, "Enter")
+	w.started(2)
+
+	for _, got := range w.logs("pwd.") {
+		if got != dir+"\n" {
+			t.Errorf("directory: got %q, want %q", got, dir)
+		}
+	}
+	for _, env := range w.logs("env.") {
+		if !strings.Contains(env, "MARK=kept\n") {
+			t.Error("the environment of the first session is lost")
+		}
+	}
+	if got, want := w.logs("map"), "2|"+w.home+"/repo\n"; len(got) != 1 || got[0] != want {
+		t.Errorf("remembered: got %q, want %q", got, want)
+	}
+	w.eventually("the new session is shown", func() bool { return w.shown()[client] == "$1" })
+	if got := w.shown()[other]; got != "$0" {
+		t.Errorf("the other terminal moved to %q", got)
+	}
+}
+
+func TestMappedAccountIsUsedSilently(t *testing.T) {
+	w := newWorld(t)
+	w.write(".local/share/claude-swap/mappings.json",
+		fmt.Sprintf(`{"mappings":{%q:{"email":"b@example.com","organizationUuid":""}}}`, w.home+"/repo"))
+	w.terminal(filepath.Join(w.home, "repo"), nil)
+	w.started(1)
+	if got := w.logs("args.")[0]; got != "run\n2\n--\n" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestEndSession(t *testing.T) {
+	w := newWorld(t)
+	w.terminal(w.home, nil, "-a", "1")
+	w.started(1)
+	term := w.terminal(w.home, nil, "-a", "1")
+	w.started(2)
+	w.eventually("attached", func() bool { return len(w.shown()) == 2 })
+	client := w.outer("display-message", "-p", "-t", term, "#{pane_tty}")
+	asked := func() bool { return strings.Contains(w.screen(term), "End this Claude session?") }
+	ask := func() {
+		t.Helper()
+		w.outer("send-keys", "-t", term, "C-x", "k")
+		w.eventually("confirmation", asked)
+	}
+	answer := func(key string) {
+		t.Helper()
+		w.outer("send-keys", "-t", term, key)
+		w.eventually("confirmation closed", func() bool { return !asked() })
+	}
+
+	ask()
+	answer("n")
+	if n := len(w.sessions()); n != 2 {
+		t.Fatalf("declining left %d sessions", n)
+	}
+	ask()
+	answer("y")
+	w.eventually("only the confirmed session ended, and the other is shown", func() bool {
+		s := w.sessions()
+		return len(s) == 1 && s[0] == "$0" && w.shown()[client] == "$0"
+	})
+}
+
+// The session can end by itself while the question is on screen.
+func TestEndSessionOnlyEndsTheOneAsked(t *testing.T) {
+	w := newWorld(t)
+	w.terminal(w.home, nil, "-a", "1")
+	w.started(1)
+	term := w.terminal(w.home, nil, "-a", "1")
+	w.started(2)
+	w.eventually("attached", func() bool { return len(w.shown()) == 2 })
+	client := w.outer("display-message", "-p", "-t", term, "#{pane_tty}")
+	w.outer("send-keys", "-t", term, "C-x", "k")
+	w.eventually("confirmation", func() bool { return strings.Contains(w.screen(term), "End this Claude session?") })
+	w.inner("kill-session", "-t", "$1")
+	w.eventually("moved", func() bool { return w.shown()[client] == "$0" })
+	w.outer("send-keys", "-t", term, "y")
+	// The echo proves that tmux has handled the answer.
+	w.eventually("answer handled", func() bool {
+		if !strings.Contains(w.screen(term), "End this Claude session?") {
+			w.outer("send-keys", "-t", term, "z")
+		}
+		return len(w.sessions()) == 0 || strings.Contains(w.screen(term), "z")
+	})
+	if s := w.sessions(); len(s) != 1 {
+		t.Errorf("another session was ended: %v left", s)
+	}
+}
+
+func TestOnlyAccountIsUsedSilently(t *testing.T) {
+	w := newWorld(t)
+	w.write(".local/share/claude-swap/sequence.json", `{"accounts":{"4":{"email":"a@example.com"}}}`)
+	w.terminal(w.home, nil)
+	w.started(1)
+	if got := w.logs("args.")[0]; got != "run\n4\n--\n" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestUnusableMappingsDoNotPreventLaunch(t *testing.T) {
+	w := newWorld(t)
+	w.write("map-fails", "")
+	w.write(".local/share/claude-swap/mappings.json", `{`)
+	term := w.terminal(w.home, nil)
+	w.eventually("warning and question", func() bool {
+		s := w.screen(term)
+		return strings.Contains(s, "sy: warning: parse") && strings.Contains(s, "Account number:")
+	})
+	w.outer("send-keys", "-t", term, "1", "Enter", "Enter")
+	w.started(1)
+}
+
+// failingTmux makes one tmux command fail for sy.
+func (w *world) failingTmux(command, action string) {
+	w.t.Helper()
+	real, err := exec.LookPath("tmux")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.write("bin/tmux", fmt.Sprintf(`#!/bin/sh
+for a in "$@"; do [ "$a" = %s ] && [ "$2" = switch-yard ] && { %s; }; done
+exec %s "$@"
+`, command, action, real))
+}
+
+func TestConfigurationErrorStillShowsTheSession(t *testing.T) {
+	w := newWorld(t)
+	w.failingTmux("source-file", "echo unknown option >&2; exit 1")
+	w.terminal(w.home, nil, "-a", "1")
+	w.started(1)
+	w.eventually("attached", func() bool { return len(w.shown()) == 1 })
+}
+
+func TestInterruptAfterCreationStillShowsTheSession(t *testing.T) {
+	w := newWorld(t)
+	w.failingTmux("source-file", "touch $HOME/log/configuring; exec sleep 5")
+	term := w.terminal(w.home, nil, "-a", "1")
+	w.eventually("configuring", func() bool { return len(w.logs("configuring")) == 1 })
+	w.outer("send-keys", "-t", term, "C-c")
+	w.eventually("attached", func() bool { return len(w.shown()) == 1 })
+}
+
+func TestClosingTheTerminalRemovesTheRequest(t *testing.T) {
+	w := newWorld(t)
+	w.failingTmux("new-session", "touch $HOME/log/launching; exec sleep 5")
+	term := w.terminal(w.home, nil, "-a", "1")
+	w.eventually("launching", func() bool { return len(w.logs("launching")) == 1 })
+	w.outer("kill-pane", "-t", term)
+	w.noTemporaryFiles()
+}
+
+func TestSessionThatEndsAtOnce(t *testing.T) {
+	w := newWorld(t)
+	w.write("bin/cswap", "#!/bin/sh\nexit 0\n")
+	// Let the session end first. Just after it starts, tmux 3.4 can miss the end
+	// of a process until another one ends; normally the status bar provides it.
+	w.failingTmux("has-session", `while "$0" -L switch-yard run-shell -b true >/dev/null 2>&1; do sleep 0.05; done`)
+	w.keepTerminals()
+	term := w.terminal(w.home, nil, "-a", "1")
+	w.eventually("explanation", func() bool { return strings.Contains(w.screen(term), "ended at once") })
+}
+
+func TestOlderConfigurationIsReplaced(t *testing.T) {
+	w := newWorld(t)
+	w.terminal(w.home, nil, "-a", "1")
+	w.started(1)
+	w.eventually("attached", func() bool { return len(w.shown()) == 1 })
+	w.inner("bind-key", "-T", "cx", "é", "kill-server")
+	w.terminal(w.home, nil, "-a", "1")
+	w.started(2)
+	w.eventually("attached", func() bool { return len(w.shown()) == 2 })
+	if keys := w.inner("list-keys", "-T", "cx"); strings.Contains(keys, "é") || !strings.Contains(keys, "C-f") {
+		t.Errorf("got:\n%s", keys)
+	}
+	for line := range strings.Lines(w.inner("list-keys", "-T", "root")) {
+		if strings.Contains(line, "display-menu") {
+			t.Errorf("tmux menu reachable: %s", line)
+		}
+	}
+}
+
+func TestFailedLaunchStaysVisible(t *testing.T) {
+	w := newWorld(t)
+	term := w.terminal(w.home, nil, "-a", "9")
+	w.eventually("the error and how to leave", func() bool {
+		s := w.screen(term)
+		return strings.Contains(s, "no such account") && strings.Contains(s, "C-x k closes it")
+	})
+}
+
+// Every key after C-x reaches Claude Code, except the ones sy takes.
+func TestKeysReachClaude(t *testing.T) {
+	w := newWorld(t)
+	term := w.terminal(w.home, nil, "-a", "1")
+	w.started(1)
+	w.eventually("attached", func() bool { return len(w.shown()) == 1 })
+	send := func(keys ...string) {
+		t.Helper()
+		w.outer(append([]string{"send-keys", "-t", term}, keys...)...)
+	}
+	var want strings.Builder
+	for c := '!'; c <= '~'; c++ {
+		if c == 'k' {
+			continue
+		}
+		key := string(c)
+		if c == ';' {
+			key = `\;` // tmux takes a lone ";" as a command separator
+		}
+		send("C-x", key)
+		want.WriteString("^X" + string(c))
+	}
+	for _, c := range "abceks" {
+		send("C-x", "C-"+string(c))
+		want.WriteString("^X^" + strings.ToUpper(string(c)))
+	}
+	for key, echo := range map[string]string{"F1": "^[OP", "DC": "^[[3~", "C-Left": "^[[1;5D", "M-x": "^[x"} {
+		send("C-x", key)
+		w.eventually(key, func() bool {
+			return strings.Contains(strings.ReplaceAll(w.screen(term), "\n", ""), "^X"+echo)
+		})
+		want.WriteString("^X" + echo)
+	}
+	send("C-x", "C-x", "b") // reaches the binding of Claude Code behind ours
+	want.WriteString("^Xb")
+	w.eventually("all keys echoed", func() bool {
+		return strings.Contains(strings.ReplaceAll(w.screen(term), "\n", ""), want.String())
+	})
+}
+
+func TestNeedsTerminal(t *testing.T) {
+	w := newWorld(t)
+	if out, err := w.try(w.self, "-a", "1"); err == nil || !strings.Contains(out, "needs a terminal") {
+		t.Errorf("got %q, %v", out, err)
+	}
+	if out, err := w.try("tmux", "-L", "switch-yard", "list-sessions"); err == nil {
+		t.Errorf("a session was created: %s", out)
+	}
+}

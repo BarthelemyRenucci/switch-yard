@@ -53,6 +53,18 @@ func TestConfigDirsReportsUnreadableRoot(t *testing.T) {
 	}
 }
 
+func TestLoginConfig(t *testing.T) {
+	l := New("/home/u", "")
+	for dir, want := range map[string]string{
+		l.ClaudeDir(): "/home/u/.claude.json",
+		"/profiles/2": "/profiles/2/.claude.json",
+	} {
+		if got := l.LoginConfig(dir); got != want {
+			t.Errorf("%s: got %s, want %s", dir, got, want)
+		}
+	}
+}
+
 func TestXDGDataHome(t *testing.T) {
 	for xdg, want := range map[string]string{
 		"":         "/home/u/.local/share/claude-swap/sequence.json",

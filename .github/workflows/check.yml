@@ -13,4 +13,5 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - run: sudo apt-get install -y --no-install-recommends tmux
       - run: make check build

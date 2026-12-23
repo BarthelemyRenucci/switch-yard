@@ -48,6 +48,9 @@ func (r Reader) Read() ([]session.Live, error) {
 	var problems []error
 	for _, dir := range r.ConfigDirs {
 		sessions, err := r.readDir(filepath.Join(dir, "sessions"))
+		for i := range sessions {
+			sessions[i].ConfigDir = dir
+		}
 		live = append(live, sessions...)
 		problems = append(problems, err)
 	}

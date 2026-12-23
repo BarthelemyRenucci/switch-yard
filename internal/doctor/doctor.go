@@ -11,16 +11,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
-	"unicode"
 
 	"github.com/BarthelemyRenucci/switch-yard/internal/account"
 	"github.com/BarthelemyRenucci/switch-yard/internal/layout"
-	"github.com/BarthelemyRenucci/switch-yard/internal/registry"
+	"github.com/BarthelemyRenucci/switch-yard/internal/overview"
 	"github.com/BarthelemyRenucci/switch-yard/internal/session"
+	"github.com/BarthelemyRenucci/switch-yard/internal/text"
 	"github.com/BarthelemyRenucci/switch-yard/internal/transcript"
 )
 
@@ -42,24 +41,21 @@ func (d Doctor) Report(ctx context.Context, w io.Writer) (ok bool, err error) {
 	p.result("cswap", d.version(ctx, "cswap"))
 	p.result("retention", d.retention())
 
-	dirs, dirsErr := d.Layout.ConfigDirs()
-	p.result("paths", d.paths(dirs, dirsErr))
+	dirs, _ := d.Layout.ConfigDirs() // the overview below reports the error
+	p.result("paths", d.paths(dirs))
 
-	accounts, accountsErr := account.Load(d.Layout.SwapAccounts())
-	p.result("accounts", accountsResult(accounts, accountsErr))
-
-	all, liveErr := registry.Reader{ConfigDirs: dirs, ProcRoot: d.ProcRoot}.Read()
-	live := slices.DeleteFunc(slices.Clone(all), session.Live.Automated)
-	summary := fmt.Sprintf("%d live", len(live))
-	if n := len(all) - len(live); n > 0 {
-		summary += fmt.Sprintf(", %d automated not shown", n)
+	o := overview.Read(d.Layout, d.ProcRoot)
+	p.result("accounts", accountsResult(o.Accounts, o.AccountsErr))
+	summary := fmt.Sprintf("%d live", len(o.Sessions))
+	if o.Automated > 0 {
+		summary += fmt.Sprintf(", %d automated not shown", o.Automated)
 	}
-	if liveErr != nil {
-		p.result("sessions", warn(summary+"\n"+liveErr.Error()))
+	if o.SessionsErr != nil {
+		p.result("sessions", warn(summary+"\n"+o.SessionsErr.Error()))
 	} else {
 		p.result("sessions", pass(summary))
 	}
-	d.sessions(p, live, accounts)
+	d.sessions(p, o)
 	return p.ok, p.err
 }
 
@@ -90,7 +86,7 @@ func (d Doctor) version(ctx context.Context, name string) result {
 
 var tmuxVersion = regexp.MustCompile(`(\d+)\.(\d+)`)
 
-// tmux 3.2 introduced display-popup.
+// tmux 3.3 introduced remain-on-exit-format.
 func (d Doctor) tmux(ctx context.Context) result {
 	out, err := d.Run(ctx, "tmux", "-V")
 	if err != nil {
@@ -99,30 +95,29 @@ func (d Doctor) tmux(ctx context.Context) result {
 	out = strings.TrimSpace(out)
 	m := tmuxVersion.FindStringSubmatch(out)
 	if m == nil {
-		return warn(fmt.Sprintf("cannot read the version in %q; 3.2 or later is required", out))
+		return warn(fmt.Sprintf("cannot read the version in %q; 3.3 or later is required", out))
 	}
 	major, _ := strconv.Atoi(m[1])
 	minor, _ := strconv.Atoi(m[2])
-	if major < 3 || major == 3 && minor < 2 {
-		return fail(out + "; 3.2 or later is required")
+	if major < 3 || major == 3 && minor < 3 {
+		return fail(out + "; 3.3 or later is required")
 	}
 	return pass(out)
 }
 
 // paths checks that every account's sessions can be read from one place.
-func (d Doctor) paths(dirs []string, dirsErr error) result {
+func (d Doctor) paths(dirs []string) result {
 	if _, err := os.ReadDir(d.Layout.ClaudeDir()); err != nil {
 		return fail(err.Error())
 	}
-	var problems []error
-	problems = append(problems, dirsErr)
 	shared, err := os.Stat(d.Layout.Projects())
 	if err == nil {
 		_, err = os.ReadDir(d.Layout.Projects())
 	}
 	if err != nil {
-		return warn(errors.Join(append(problems, err)...).Error())
+		return warn(err.Error())
 	}
+	var problems []error
 	for _, dir := range dirs {
 		projects := filepath.Join(dir, "projects")
 		info, err := os.Stat(projects)
@@ -179,15 +174,15 @@ func accountsResult(accounts account.List, err error) result {
 	return pass(fmt.Sprintf("%d managed by claude-swap", len(accounts)))
 }
 
-func (d Doctor) sessions(p *printer, live []session.Live, accounts account.List) {
-	if len(live) == 0 {
+func (d Doctor) sessions(p *printer, o overview.Overview) {
+	if len(o.Sessions) == 0 {
 		return
 	}
 	p.printf("\n")
 	tw := tabwriter.NewWriter(p, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "PID\tSTATE\tOPENED AS\tDIRECTORY\tTITLE")
-	for _, s := range live {
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", s.PID, state(s), d.owner(s, accounts), clean(s.CWD), clean(s.Name))
+	fmt.Fprintln(tw, "PID\tSTATE\tACCOUNT\tDIRECTORY\tTITLE")
+	for _, s := range o.Sessions {
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", s.PID, state(s.Live), d.account(s, o.Accounts), text.Clean(s.CWD), text.Clean(s.Name))
 	}
 	if err := tw.Flush(); err != nil && p.err == nil {
 		p.err = err
@@ -200,41 +195,32 @@ func state(s session.Live) string {
 	case !known && s.Status == "":
 		return column.String() + "?"
 	case !known:
-		return fmt.Sprintf("%s? (%s)", column, clean(string(s.Status)))
+		return fmt.Sprintf("%s? (%s)", column, text.Clean(string(s.Status)))
 	case column == session.ColumnWaiting && s.WaitingFor != "":
-		return fmt.Sprintf("%s (%s)", column, clean(s.WaitingFor))
+		return fmt.Sprintf("%s (%s)", column, text.Clean(s.WaitingFor))
 	}
 	return column.String()
 }
 
-func (d Doctor) owner(s session.Live, accounts account.List) string {
+// account names the account a session uses now, and the one it was opened with
+// when that differs: `cswap switch` changes the account of sessions running on
+// the default login.
+func (d Doctor) account(s overview.Session, accounts account.List) string {
+	label := "?"
+	if s.Account != nil {
+		label = fmt.Sprintf("%d %s", s.Account.Number, text.Clean(s.Account.Email))
+	}
 	id, err := transcript.Owner(d.Layout.Projects(), s.ID)
 	if errors.Is(err, transcript.ErrNotFound) {
-		return "?" // nothing was sent in this session yet
+		return label // nothing was sent in this session yet
 	}
 	if err != nil {
-		return "? (" + clean(err.Error()) + ")"
+		return label + " (" + text.Clean(err.Error()) + ")"
 	}
-	a, ok := accounts.Find(id)
-	if !ok {
-		return "not in claude-swap"
+	if opened, ok := accounts.Find(id); ok && (s.Account == nil || opened != *s.Account) {
+		label += fmt.Sprintf(" (opened as %d)", opened.Number)
 	}
-	return fmt.Sprintf("%d %s", a.Number, clean(a.Email))
-}
-
-// clean neutralizes characters that could drive the terminal, break the table or
-// reorder the text: titles come from session content. The zero-width joiner is
-// kept because emoji need it.
-func clean(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		if unicode.Is(unicode.Cf, r) && r != '\u200d' {
-			return -1
-		}
-		return r
-	}, s)
+	return label
 }
 
 // printer remembers the first write error so that callers need not check each.
@@ -258,7 +244,7 @@ func (p *printer) result(name string, r result) {
 	}
 	lines := strings.Split(r.detail, "\n")
 	for i := range lines {
-		lines[i] = clean(lines[i])
+		lines[i] = text.Clean(lines[i])
 	}
 	p.printf("%-4s  %-9s  %s\n", r.level, name, strings.Join(lines, "\n"+strings.Repeat(" ", 17)))
 }

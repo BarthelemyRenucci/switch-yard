@@ -42,6 +42,18 @@ func (l Layout) Settings() string { return filepath.Join(l.ClaudeDir(), "setting
 // SwapAccounts is the claude-swap account list. It contains no credentials.
 func (l Layout) SwapAccounts() string { return filepath.Join(l.swapRoot, "sequence.json") }
 
+// SwapMappings is the claude-swap file that ties directories to accounts.
+func (l Layout) SwapMappings() string { return filepath.Join(l.swapRoot, "mappings.json") }
+
+// LoginConfig is the file that names the login a configuration directory uses.
+// Claude Code keeps the default one beside ~/.claude rather than inside.
+func (l Layout) LoginConfig(configDir string) string {
+	if configDir == l.ClaudeDir() {
+		return filepath.Join(l.home, ".claude.json")
+	}
+	return filepath.Join(configDir, ".claude.json")
+}
+
 // ConfigDirs returns the default configuration directory followed by one
 // directory per claude-swap profile. Having no profile is not an error.
 func (l Layout) ConfigDirs() ([]string, error) {

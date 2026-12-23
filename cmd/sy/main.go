@@ -3,60 +3,114 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
+	"syscall"
 
 	"github.com/BarthelemyRenucci/switch-yard/internal/command"
 	"github.com/BarthelemyRenucci/switch-yard/internal/doctor"
+	"github.com/BarthelemyRenucci/switch-yard/internal/launch"
 	"github.com/BarthelemyRenucci/switch-yard/internal/layout"
+	"github.com/BarthelemyRenucci/switch-yard/internal/overview"
+	"github.com/BarthelemyRenucci/switch-yard/internal/statusline"
 )
 
-const usage = `usage: sy <command>
+const usage = `usage:
+  sy [-a account] [-- claude arguments]   start a session in this directory
+  sy doctor                               check the setup and list live sessions
 
-commands:
-  doctor   check the setup and list live sessions
+in a session:
+  C-x Right, C-x Left   next, previous session
+  C-x C-f               new session in the same directory
+  C-x k                 end the session
+  C-x C-x               send C-x to Claude Code
 `
 
+const procRoot = "/proc"
+
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// Closing the terminal must not skip the removal of temporary files.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) == 1 {
-		switch args[0] {
-		case "doctor":
-			return runDoctor(ctx, stdout, stderr)
-		case "help", "-h", "--help":
-			fmt.Fprint(stdout, usage)
-			return 0
-		}
+	err := dispatch(ctx, args, stdout, stderr)
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, errUsage):
+		fmt.Fprint(stderr, usage)
+		return 2
+	case !errors.Is(err, errReported):
+		fmt.Fprintln(stderr, "sy:", err)
 	}
-	fmt.Fprint(stderr, usage)
-	return 2
+	return 1
 }
 
-func runDoctor(ctx context.Context, stdout, stderr io.Writer) int {
+var (
+	errUsage    = errors.New("usage")
+	errReported = errors.New("already reported")
+)
+
+func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		fmt.Fprintln(stderr, "sy:", err)
-		return 1
+		return err
 	}
-	d := doctor.Doctor{
-		Layout:   layout.New(home, os.Getenv("XDG_DATA_HOME")),
-		ProcRoot: "/proc",
-		Run:      command.Output,
+	files := layout.New(home, os.Getenv("XDG_DATA_HOME"))
+	starter := starter{files: files, stdout: stdout, stderr: stderr}
+
+	name := ""
+	if len(args) > 0 {
+		name = args[0]
 	}
-	ok, err := d.Report(ctx, stdout)
-	if err != nil {
-		fmt.Fprintln(stderr, "sy:", err)
+	switch {
+	case len(args) == 1 && (name == "help" || name == "-h" || name == "--help"):
+		_, err := fmt.Fprint(stdout, usage)
+		return err
+	case len(args) == 1 && name == "doctor":
+		ok, err := doctor.Doctor{Layout: files, ProcRoot: procRoot, Run: command.Output}.Report(ctx, stdout)
+		if err == nil && !ok {
+			return errReported
+		}
+		return err
+
+	// The commands below are called by tmux.
+	case len(args) == 2 && name == "_pane":
+		return launch.Exec(args[1])
+	case len(args) == 3 && name == "_status":
+		pid, err := strconv.Atoi(args[1])
+		if err != nil {
+			return errUsage
+		}
+		_, err = fmt.Fprintln(stdout, statusline.Render(overview.Read(files, procRoot), pid, args[2] == "1"))
+		return err
+	case len(args) == 3 && name == "_new":
+		pid, err := strconv.Atoi(args[1])
+		if err != nil {
+			return errUsage
+		}
+		return starter.beside(ctx, pid, args[2])
 	}
-	if err != nil || !ok {
-		return 1
+
+	flags := flag.NewFlagSet("sy", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	account := flags.String("a", "", "")
+	if flags.Parse(args) != nil {
+		return errUsage
 	}
-	return 0
+	claudeArgs := flags.Args()
+	// Without the separator, a mistyped command would become a prompt.
+	if n := len(args) - len(claudeArgs); len(claudeArgs) > 0 && (n == 0 || args[n-1] != "--") {
+		return errUsage
+	}
+	return starter.here(ctx, *account, claudeArgs)
 }

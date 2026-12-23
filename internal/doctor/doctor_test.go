@@ -19,6 +19,8 @@ func healthy(t *testing.T) (Doctor, map[string]string, string) {
 	write(t, home, ".claude/settings.json", `{"cleanupPeriodDays":365}`)
 	write(t, home, ".local/share/claude-swap/sequence.json",
 		`{"accounts":{"2":{"email":"b@example.com","uuid":"u2","organizationUuid":"o2"}}}`)
+	write(t, home, ".local/share/claude-swap/sessions/2-b/.claude.json",
+		`{"oauthAccount":{"accountUuid":"u2","organizationUuid":"o2"}}`)
 	write(t, home, ".local/share/claude-swap/sessions/2-b/sessions/10.json",
 		`{"pid":10,"procStart":"77","sessionId":"abc","cwd":"/work/app","name":"Fix\u001b[31m\nlogin","status":"waiting","waitingFor":"input needed"}`)
 	write(t, home, ".claude/projects/-work-app/abc.jsonl",
@@ -67,7 +69,7 @@ func report(t *testing.T, d Doctor) (string, bool) {
 func TestHealthyMachine(t *testing.T) {
 	d, _, _ := healthy(t)
 	out, ok := report(t, d)
-	if !ok || strings.Contains(out, "warn") || strings.Contains(out, "FAIL") {
+	if !ok || strings.Contains(out, "warn") || strings.Contains(out, "FAIL") || strings.Contains(out, "opened as") {
 		t.Errorf("want only passing checks:\n%s", out)
 	}
 	if strings.Contains(out, "automated") {
@@ -91,7 +93,7 @@ func TestProblems(t *testing.T) {
 	}{
 		"claude missing": {func(_ *testing.T, o map[string]string, _ string) { delete(o, "claude --version") }, "claude --version: not found", false},
 		"tmux missing":   {func(_ *testing.T, o map[string]string, _ string) { delete(o, "tmux -V") }, "tmux -V: not found", false},
-		"tmux too old":   {func(_ *testing.T, o map[string]string, _ string) { o["tmux -V"] = "tmux 3.1c" }, "3.2 or later", false},
+		"tmux too old":   {func(_ *testing.T, o map[string]string, _ string) { o["tmux -V"] = "tmux 3.2a" }, "3.3 or later", false},
 		"tmux unknown":   {func(_ *testing.T, o map[string]string, _ string) { o["tmux -V"] = "tmux master" }, "cannot read the version", true},
 		"no account": {func(t *testing.T, _ map[string]string, h string) {
 			write(t, h, ".local/share/claude-swap/sequence.json", `{}`)
@@ -154,15 +156,23 @@ func TestProblems(t *testing.T) {
 		}, "0 live, 1 automated not shown\n", true},
 		"bad registry entry": {func(t *testing.T, _ map[string]string, h string) {
 			write(t, h, ".local/share/claude-swap/sessions/2-b/sessions/10.json", `{`)
-		}, "10.json", true},
+		}, "warn  sessions   0 live", true},
 		"no transcript yet": {func(t *testing.T, _ map[string]string, h string) {
 			if err := os.Remove(filepath.Join(h, ".claude/projects/-work-app/abc.jsonl")); err != nil {
 				t.Fatal(err)
 			}
-		}, "  ?  ", true},
-		"unmanaged owner": {func(t *testing.T, _ map[string]string, h string) {
-			write(t, h, ".claude/projects/-work-app/abc.jsonl", `{"type":"session-owner","accountUuid":"zz"}`)
-		}, "not in claude-swap", true},
+		}, "  2 b@example.com  ", true},
+		"unmanaged login": {func(t *testing.T, _ map[string]string, h string) {
+			write(t, h, ".local/share/claude-swap/sessions/2-b/.claude.json", `{"oauthAccount":{"accountUuid":"zz"}}`)
+		}, "  ? (opened as 2)  ", true},
+		"account switched": {func(t *testing.T, _ map[string]string, h string) {
+			write(t, h, ".local/share/claude-swap/sequence.json",
+				`{"accounts":{"2":{"email":"b@example.com","uuid":"u2","organizationUuid":"o2"},"1":{"uuid":"u1"}}}`)
+			write(t, h, ".claude/projects/-work-app/abc.jsonl", `{"type":"session-owner","accountUuid":"u1"}`)
+		}, "2 b@example.com (opened as 1)", true},
+		"joined emoji in title": {func(t *testing.T, _ map[string]string, h string) {
+			writeEntry(t, h, "\"status\":\"busy\",\"name\":\"\U0001F469\u200d\U0001F4BB\"")
+		}, "\U0001F469\u200d\U0001F4BB", true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -171,6 +181,9 @@ func TestProblems(t *testing.T) {
 			out, ok := report(t, d)
 			if ok != tt.ok || !strings.Contains(out, tt.want) {
 				t.Errorf("ok = %v, want %v with %q in:\n%s", ok, tt.ok, tt.want, out)
+			}
+			if strings.Count(out, "list claude-swap profiles") > 1 {
+				t.Errorf("reported twice:\n%s", out)
 			}
 			if strings.ContainsAny(out, "\x1b\x07") {
 				t.Errorf("escape sequence reached the terminal:\n%q", out)
@@ -181,7 +194,7 @@ func TestProblems(t *testing.T) {
 
 func TestTmuxVersions(t *testing.T) {
 	for out, want := range map[string]level{
-		"tmux 3.2": levelOK, "tmux 3.3a": levelOK, "tmux next-3.6": levelOK, "tmux 4.0": levelOK,
+		"tmux 3.2a": levelFail, "tmux 3.3a": levelOK, "tmux next-3.6": levelOK, "tmux 4.0": levelOK,
 		"tmux 3.10": levelOK, "tmux 2.9": levelFail,
 	} {
 		d := Doctor{Run: func(context.Context, string, ...string) (string, error) { return out, nil }}

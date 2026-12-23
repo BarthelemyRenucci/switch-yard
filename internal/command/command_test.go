@@ -28,16 +28,24 @@ func TestOutputErrors(t *testing.T) {
 
 func TestOutputIsBounded(t *testing.T) {
 	start := time.Now()
-	_, err := output(context.Background(), 50*time.Millisecond, 50*time.Millisecond, "sleep", "20")
+	_, err := output(context.Background(), 50*time.Millisecond, 50*time.Millisecond, nil, "sleep", "20")
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("hanging program: got %v", err)
 	}
 	// The program ends at once, but its child keeps standard output open.
-	out, err := output(context.Background(), 10*time.Second, 50*time.Millisecond, "sh", "-c", "sleep 20 & echo done")
+	out, err := output(context.Background(), 10*time.Second, 50*time.Millisecond, nil, "sh", "-c", "sleep 20 & echo done")
 	if err != nil || out != "done\n" {
 		t.Errorf("lingering child: got %q, %v", out, err)
 	}
 	if d := time.Since(start); d > 10*time.Second {
 		t.Errorf("took %v", d)
+	}
+}
+
+func TestOutputEnv(t *testing.T) {
+	t.Setenv("SY_OUTER", "leaked")
+	out, err := OutputEnv(context.Background(), []string{"SY_INNER=1"}, "/bin/sh", "-c", "echo $SY_INNER$SY_OUTER")
+	if err != nil || out != "1\n" {
+		t.Errorf("got %q, %v", out, err)
 	}
 }
