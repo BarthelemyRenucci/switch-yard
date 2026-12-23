@@ -61,7 +61,7 @@ func newWorld(t *testing.T) *world {
 	w := &world{t: t, self: self, home: home}
 	for name, content := range map[string]string{
 		"bin/cswap": fakeCswap,
-		"log/.keep": "", "run/.keep": "", "tmp/.keep": "", "repo/.git/HEAD": "",
+		"log/.keep": "", w.socket(".keep")[len(home):]: "", "run/.keep": "", "tmp/.keep": "", "repo/.git/HEAD": "",
 		".claude.json":                           `{"oauthAccount":{"accountUuid":"u2"}}`,
 		".local/share/claude-swap/sequence.json": `{"accounts":{"1":{"email":"a@example.com","uuid":"u1"},"2":{"email":"b@example.com","uuid":"u2"}}}`,
 	} {
@@ -73,8 +73,8 @@ func newWorld(t *testing.T) *world {
 		"GOCOVERDIR=" + home,
 		"GORACE=atexit_sleep_ms=0"} // by default, sy would take a second to exit, and a popup to close
 	t.Cleanup(func() {
-		_, _ = w.try("tmux", "-L", "outer", "kill-server")
-		_, _ = w.try("tmux", "-L", "switch-yard", "kill-server")
+		_, _ = w.try("tmux", "-S", w.socket("outer"), "kill-server")
+		_, _ = w.try("tmux", "-S", w.socket("switch-yard"), "kill-server")
 		// Processes that are still ending may write there again.
 		for range 100 {
 			os.RemoveAll(home)
@@ -115,9 +115,15 @@ func (w *world) try(name string, args ...string) (string, error) {
 func (w *world) outer(args ...string) string { w.t.Helper(); return w.must("outer", args) }
 func (w *world) inner(args ...string) string { w.t.Helper(); return w.must("switch-yard", args) }
 
+// socket is the path of a tmux server. With only a name, tmux would fall back to
+// the servers of the user if the home had been deleted.
+func (w *world) socket(name string) string {
+	return fmt.Sprintf("%s/tmux-%d/%s", w.home, os.Getuid(), name)
+}
+
 func (w *world) must(socket string, args []string) string {
 	w.t.Helper()
-	out, err := w.try("tmux", append([]string{"-f", "/dev/null", "-L", socket}, args...)...)
+	out, err := w.try("tmux", append([]string{"-f", "/dev/null", "-S", w.socket(socket)}, args...)...)
 	if err != nil {
 		w.t.Fatalf("tmux -L %s %q: %v\n%s", socket, args, err, out)
 	}
@@ -155,9 +161,9 @@ func (w *world) eventually(what string, ok func() bool) {
 			return
 		}
 	}
-	servers, _ := w.try("tmux", "-L", "switch-yard", "list-panes", "-a", "-F",
+	servers, _ := w.try("tmux", "-S", w.socket("switch-yard"), "list-panes", "-a", "-F",
 		"#{session_id} dead=#{pane_dead} status=#{pane_dead_status} signal=#{pane_dead_signal} remain=#{remain-on-exit} #{pane_start_command}")
-	screens, _ := w.try("sh", "-c", `for p in $(tmux -L outer list-panes -a -F '#{pane_id}'); do echo "== $p"; tmux -L outer capture-pane -p -t $p; done`)
+	screens, _ := w.try("sh", "-c", `for p in $(tmux -S "$0" list-panes -a -F '#{pane_id}'); do echo "== $p"; tmux -S "$0" capture-pane -p -t $p; done`, w.socket("outer"))
 	w.t.Fatalf("timed out: %s\nsessions:\n%s\nterminals:\n%s", what, servers, screens)
 }
 
@@ -177,7 +183,7 @@ func (w *world) started(n int) {
 	w.eventually(fmt.Sprintf("%d sessions started", n), func() bool { return len(w.logs("pwd.")) == n })
 	// Under load, the keys of a test arrive less than a millisecond apart. tmux
 	// would take them for a paste, and ignore the bindings.
-	_, _ = w.try("tmux", "-L", "switch-yard", "set-option", "-g", "assume-paste-time", "0") // it may have ended
+	_, _ = w.try("tmux", "-S", w.socket("switch-yard"), "set-option", "-g", "assume-paste-time", "0") // it may have ended
 }
 
 func (w *world) noTemporaryFiles() {
@@ -190,7 +196,7 @@ func (w *world) noTemporaryFiles() {
 }
 
 func (w *world) sessions() []string {
-	out, _ := w.try("tmux", "-L", "switch-yard", "list-sessions", "-F", "#{session_id}")
+	out, _ := w.try("tmux", "-S", w.socket("switch-yard"), "list-sessions", "-F", "#{session_id}")
 	if !strings.HasPrefix(out, "$") {
 		return nil // no server
 	}
@@ -243,7 +249,7 @@ func TestLaunch(t *testing.T) {
 		t.Errorf("unexpected warning:\n%s", screen)
 	}
 	term = w.outer("new-session", "-d", "-P", "-F", "#{pane_id}", "-x", "100", "-y", "30", "--",
-		"env", "-u", "TMUX", "tmux", "-L", "switch-yard", "attach")
+		"env", "-u", "TMUX", "tmux", "-S", w.socket("switch-yard"), "attach")
 
 	// The pane process is the one Claude Code registers, so the bar finds it.
 	w.eventually("status bar", func() bool { return strings.Contains(w.screen(term), "title #(touch") })
@@ -318,7 +324,7 @@ func TestNewSessionBeside(t *testing.T) {
 	term := w.terminal(dir, []string{"MARK=kept"}, "-a", "1")
 	w.started(1)
 	// A second terminal on the same session must not move.
-	otherPane := w.outer("new-session", "-d", "-P", "-F", "#{pane_id}", "--", "env", "-u", "TMUX", "tmux", "-L", "switch-yard", "attach")
+	otherPane := w.outer("new-session", "-d", "-P", "-F", "#{pane_id}", "--", "env", "-u", "TMUX", "tmux", "-S", w.socket("switch-yard"), "attach")
 	other := w.outer("display-message", "-p", "-t", otherPane, "#{pane_tty}")
 	w.eventually("attached", func() bool { return len(w.shown()) == 2 })
 	client := w.outer("display-message", "-p", "-t", term, "#{pane_tty}")
@@ -493,7 +499,7 @@ func TestSessionThatEndsAtOnce(t *testing.T) {
 	w.write("bin/cswap", "#!/bin/sh\nexit 0\n")
 	// Let the session end first. Just after it starts, tmux 3.4 can miss the end
 	// of a process until another one ends; normally the status bar provides it.
-	w.failingTmux("has-session", `while "$0" -L switch-yard run-shell -b true >/dev/null 2>&1; do sleep 0.05; done`)
+	w.failingTmux("has-session", `while "$0" -S `+w.socket("switch-yard")+` run-shell -b true >/dev/null 2>&1; do sleep 0.05; done`)
 	w.keepTerminals()
 	term := w.terminal(w.home, nil, "-a", "1")
 	w.eventually("explanation", func() bool { return strings.Contains(w.screen(term), "ended at once") })
@@ -851,7 +857,7 @@ func TestNeedsTerminal(t *testing.T) {
 	if out, err := w.try(w.self, "board"); err == nil || !strings.Contains(out, "needs a terminal") {
 		t.Errorf("board: got %q, %v", out, err)
 	}
-	if out, err := w.try("tmux", "-L", "switch-yard", "list-sessions"); err == nil {
+	if out, err := w.try("tmux", "-S", w.socket("switch-yard"), "list-sessions"); err == nil {
 		t.Errorf("a session was created: %s", out)
 	}
 }

@@ -32,6 +32,7 @@ const usage = `usage:
                                           do it when sessions end
   sy index                                update the index of past sessions
   sy doctor                               check the setup and list live sessions
+  sy completion bash|zsh                  print the completion script of a shell
 
 in a session:
   C-x b                 board of the sessions
@@ -119,6 +120,9 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 
 	case len(args) == 1 && name == "board":
 		return standingBoard(ctx, files)
+
+	case len(args) == 2 && name == "completion":
+		return completion(args[1], stdout)
 
 	case len(args) == 1 && name == "index":
 		return updateIndex(ctx, files, stdout)
