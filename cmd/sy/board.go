@@ -33,13 +33,15 @@ func popupBoard(ctx context.Context, files layout.Layout, pid int, client string
 		return err
 	}
 	return runBoard(ctx, files, server, pid, func(c board.Card) tea.Cmd {
+		if c.PID == pid { // already shown; tmux would report a move all the same
+			return func() tea.Msg { return tui.Joined{Quit: true} }
+		}
 		return func() tea.Msg { return tui.Joined{Err: joinError(server.Show(ctx, client, c.TmuxID)), Quit: true} }
 	})
 }
 
 // standingBoard runs the board in this terminal. A session opens in its place,
-// and detaching from it leads back to the board. When a session ends, tmux shows
-// another one, and the board returns only after the last.
+// and the board returns when the user detaches or when the session ends.
 func standingBoard(ctx context.Context, files layout.Layout) error {
 	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
 		return errors.New("the board needs a terminal")
@@ -50,7 +52,7 @@ func standingBoard(ctx context.Context, files layout.Layout) error {
 		return err
 	}
 	return runBoard(ctx, files, server, 0, func(c board.Card) tea.Cmd {
-		cmd := exec.CommandContext(ctx, "tmux", tmux.Args("attach-session", "-t", c.TmuxID)...)
+		cmd := exec.CommandContext(ctx, "tmux", tmux.AttachFromBoard(c.TmuxID)...)
 		cmd.Env = env
 		// Let tmux restore the terminal if sy is told to stop meanwhile.
 		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }

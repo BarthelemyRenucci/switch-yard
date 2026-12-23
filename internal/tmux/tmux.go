@@ -134,6 +134,41 @@ func (s Server) Show(ctx context.Context, client, id string) error {
 	return err
 }
 
+// The option @sy_boards lists the terminals attached by the board, each between
+// spaces. Only hook_client is reliable in a hook: other client formats may
+// describe another terminal.
+const (
+	onMove   = `run-shell -b "#{?#{m:* #{hook_client} *,#{@sy_boards}},\"\$SY_BIN\" _moved #{hook_client} || :,:}"`
+	onDetach = `run-shell -C "set-option -g @sy_boards \"#{s| #{hook_client} ||:@sy_boards}\""`
+)
+
+// AttachFromBoard returns the tmux arguments that display a session in the
+// terminal of the board, and bring the board back when that session ends. The
+// hooks are set here because an older sy may have started the server. The
+// terminal is listed last, so that attaching it does not count as a move.
+func AttachFromBoard(id string) []string {
+	return Args("set-hook", "-g", "client-session-changed", onMove, ";",
+		"set-hook", "-g", "client-detached", onDetach, ";",
+		"attach-session", "-t", id, ";",
+		"run-shell", "-C", "set-option -ga @sy_boards ' #{client_name} '")
+}
+
+// Moved handles a terminal of the board that now displays another session. It
+// is detached if the previous session has ended, not if the user changed it.
+func (s Server) Moved(ctx context.Context, client string) error {
+	out, err := s.tmux(ctx, "list-clients", "-F", "#{client_name} #{client_last_session}")
+	if err != nil {
+		return err
+	}
+	for line := range strings.Lines(out) {
+		// tmux names no last session when it has ended.
+		if name, last, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " "); name == client && last == "" {
+			_, err = s.tmux(ctx, "detach-client", "-t", client)
+		}
+	}
+	return err
+}
+
 func (s Server) tmux(ctx context.Context, args ...string) (string, error) {
 	env := append(append([]string{}, s.Env...), "SY_BIN="+s.Self)
 	return s.Run(ctx, env, "tmux", Args(args...)...)

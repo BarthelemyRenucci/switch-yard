@@ -66,7 +66,8 @@ func newWorld(t *testing.T) *world {
 	w.env = []string{"HOME=" + home, "TMUX_TMPDIR=" + home, "XDG_RUNTIME_DIR=" + home + "/run", "SY_TEST_AS_BINARY=1",
 		"TMPDIR=" + home + "/tmp",
 		"PATH=" + home + "/bin:" + os.Getenv("PATH"), "LANG=C.UTF-8", "TERM=xterm-256color", "SHELL=/bin/sh",
-		"GOCOVERDIR=" + home}
+		"GOCOVERDIR=" + home,
+		"GORACE=atexit_sleep_ms=0"} // by default, sy would take a second to exit, and a popup to close
 	t.Cleanup(func() {
 		_, _ = w.try("tmux", "-L", "outer", "kill-server")
 		_, _ = w.try("tmux", "-L", "switch-yard", "kill-server")
@@ -291,12 +292,16 @@ func TestNewSessionBeside(t *testing.T) {
 		t.Fatal(err)
 	}
 	// tmux and a shell both see the path of sy.
-	binary, err := os.ReadFile(w.self)
-	if err != nil {
+	copied := filepath.Join(w.home, `bin/it's "sy" #{pid} $HOME/sy`)
+	if err := os.MkdirAll(filepath.Dir(copied), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	w.write(`bin/it's "sy" #{pid} $HOME/sy`, string(binary))
-	w.self = filepath.Join(w.home, `bin/it's "sy" #{pid} $HOME/sy`)
+	// Written from here, the file could still be open in a process that another
+	// test is starting, and would then be refused as "text file busy".
+	if out, err := w.try("cp", w.self, copied); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	w.self = copied
 
 	term := w.terminal(dir, []string{"MARK=kept"}, "-a", "1")
 	w.started(1)
@@ -516,6 +521,9 @@ func TestKeysReachClaude(t *testing.T) {
 	term := w.terminal(w.home, nil, "-a", "1")
 	w.started(1)
 	w.eventually("attached", func() bool { return len(w.shown()) == 1 })
+	// Under load, these keys arrive less than a millisecond apart. tmux would take
+	// them for a paste, and ignore the bindings.
+	w.inner("set-option", "-g", "assume-paste-time", "0")
 	send := func(keys ...string) {
 		t.Helper()
 		w.outer(append([]string{"send-keys", "-t", term}, keys...)...)
@@ -648,6 +656,100 @@ func TestSessionAskingBeforeItRegisters(t *testing.T) {
 	})
 	w.eventually("the other bar counts it", func() bool { return strings.Contains(w.screen(first), "1 waiting for you") })
 	w.eventually("its own bar names it", func() bool { return strings.Contains(w.screen(stuck), "a ;#{pid} %41; │ 2 b@example.com") })
+}
+
+func TestBoardReturnsWhenItsSessionEnds(t *testing.T) {
+	w := newWorld(t)
+	plain := w.terminal(w.home, nil, "-a", "1")
+	w.started(1)
+	for n := 2; n <= 3; n++ {
+		w.terminal(w.home, nil, "-a", "1")
+		w.started(n)
+	}
+	board := w.terminal(w.home, nil, "board")
+	tty := func(term string) string { return w.outer("display-message", "-p", "-t", term, "#{pane_tty}") }
+	boardTTY, plainTTY := tty(board), tty(plain)
+	onBoard := func() bool {
+		_, attached := w.shown()[boardTTY]
+		return !attached && strings.Contains(w.screen(board), "NEEDS YOU")
+	}
+	shows := func(id string) func() bool { return func() bool { return w.shown()[boardTTY] == id } }
+
+	for i, id := range []string{"$0", "$1"} { // a second visit works like the first
+		w.eventually("up-to-date board", func() bool {
+			return onBoard() && strings.Contains(w.screen(board), fmt.Sprintf("NEEDS YOU %d", 3-i))
+		})
+		w.outer("send-keys", "-t", board, "Enter")
+		w.eventually("opened", shows(id))
+		w.eventually("known as a board", func() bool { return strings.Contains(w.inner("show-options", "-gqv", "@sy_boards"), boardTTY) })
+		// Neither does choosing the current session, nor moving on purpose, lead
+		// back to the board.
+		w.outer("send-keys", "-t", board, "C-x", "b")
+		w.eventually("popup", func() bool { return strings.Contains(w.screen(board), "(here)") })
+		w.outer("send-keys", "-t", board, "C-p", "Enter")
+		w.eventually("popup closed", func() bool { return !strings.Contains(w.screen(board), "(here)") })
+		time.Sleep(200 * time.Millisecond)
+		if !shows(id)() {
+			t.Fatal("choosing the current session left it")
+		}
+		w.outer("send-keys", "-t", board, "C-x", "Right")
+		w.eventually("moved", func() bool { return !shows(id)() && !onBoard() })
+		w.outer("send-keys", "-t", board, "C-x", "Left")
+		w.eventually("moved back", shows(id))
+		time.Sleep(200 * time.Millisecond)
+		if !shows(id)() {
+			t.Fatal("sent back to the board without reason")
+		}
+		w.outer("send-keys", "-t", board, "C-x", "k")
+		w.eventually("question", func() bool { return strings.Contains(w.screen(board), "(y/n)") })
+		w.outer("send-keys", "-t", board, "y")
+		w.eventually("back on the board", onBoard)
+		w.eventually("forgotten", func() bool { return strings.TrimSpace(w.inner("show-options", "-gqv", "@sy_boards")) == "" })
+	}
+	// The other terminals keep the usual behaviour. $0 was shown by one of them.
+	if got := w.shown()[plainTTY]; got != "$2" {
+		t.Errorf("the plain terminal shows %q, want the remaining session", got)
+	}
+}
+
+func TestSeveralBoardsOnOneSession(t *testing.T) {
+	w := newWorld(t)
+	plain := w.terminal(w.home, nil, "-a", "1")
+	w.started(1)
+	w.terminal(w.home, nil, "-a", "1")
+	w.started(2)
+	// A server started by an older sy has no hooks.
+	w.inner("set-hook", "-gu", "client-session-changed")
+	w.inner("set-hook", "-gu", "client-detached")
+
+	tty := func(term string) string { return w.outer("display-message", "-p", "-t", term, "#{pane_tty}") }
+	open := func(term string) {
+		t.Helper()
+		w.eventually("board", func() bool { return strings.Contains(w.screen(term), "NEEDS YOU 2") })
+		w.outer("send-keys", "-t", term, "Enter")
+		w.eventually("opened and listed", func() bool {
+			return w.shown()[tty(term)] == "$0" && strings.Contains(w.inner("show-options", "-gqv", "@sy_boards"), " "+tty(term)+" ")
+		})
+	}
+	boards := []string{w.terminal(w.home, nil, "board"), w.terminal(w.home, nil, "board")}
+	open(boards[0])
+	open(boards[1])
+	w.outer("send-keys", "-t", boards[0], "C-x", "C-c")
+	open(boards[0])
+	// A name that only starts like the one of the plain terminal.
+	w.inner("set-option", "-ga", "@sy_boards", " "+tty(plain)+"9 ")
+
+	w.inner("kill-session", "-t", "$0")
+	for _, b := range boards {
+		w.eventually("back on the board", func() bool {
+			_, attached := w.shown()[tty(b)]
+			return !attached && strings.Contains(w.screen(b), "NEEDS YOU 1")
+		})
+	}
+	time.Sleep(200 * time.Millisecond)
+	if got := w.shown()[tty(plain)]; got != "$1" {
+		t.Errorf("the plain terminal shows %q, want the remaining session", got)
+	}
 }
 
 // When tmux does not answer, a session of sy must not pass for an external one.

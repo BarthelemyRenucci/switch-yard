@@ -169,6 +169,24 @@ func TestPanes(t *testing.T) {
 	}
 }
 
+func TestMovedDetachesOnlyAfterTheEndOfASession(t *testing.T) {
+	var detached []string
+	s := Server{Run: func(_ context.Context, _ []string, _ string, args ...string) (string, error) {
+		if slices.Contains(args, "detach-client") {
+			detached = append(detached, args[len(args)-1])
+		}
+		return "/dev/pts/1 \n/dev/pts/2 170\n/dev/pts/11 \n", nil
+	}}
+	for _, client := range []string{"/dev/pts/1", "/dev/pts/2", "/dev/pts/3"} {
+		if err := s.Moved(context.Background(), client); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(detached, []string{"/dev/pts/1"}) {
+		t.Errorf("detached %v", detached)
+	}
+}
+
 func TestForwardedKeysLeaveOwnBindings(t *testing.T) {
 	keys := forwardedKeys()
 	for _, own := range []string{"'k'", "'C-f'", "'C-x'", "'C-c'", "'b'", "Left", "Right"} {

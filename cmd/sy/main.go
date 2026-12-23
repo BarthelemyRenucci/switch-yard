@@ -108,6 +108,12 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		snapshot := board.Read(ctx, files, server, procRoot) // sy doctor reports its errors
 		_, err = fmt.Fprintln(stdout, statusline.Render(snapshot, pid, args[2] == "1"))
 		return err
+	case len(args) == 2 && name == "_moved":
+		server, err := newServer(os.Environ())
+		if err != nil {
+			return err
+		}
+		return server.Moved(ctx, args[1])
 	case len(args) == 3 && name == "_board":
 		pid, err := strconv.Atoi(args[1])
 		if err != nil {
