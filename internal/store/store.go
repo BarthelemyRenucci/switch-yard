@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -82,7 +83,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	// SQLite gives its journal the mode of the main file.
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	mode := "rw"
-	if errors.Is(err, fs.ErrPermission) {
+	if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) {
 		mode = "ro"
 		f, err = os.Open(path)
 	}
@@ -90,7 +91,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return fail(err)
 	}
 	info, err := f.Stat()
-	if err == nil && info.Mode().Perm()&0o077 != 0 {
+	if err == nil && mode == "rw" && info.Mode().Perm()&0o077 != 0 {
 		err = f.Chmod(info.Mode().Perm() &^ 0o077)
 	}
 	f.Close()
@@ -274,20 +275,60 @@ func (s *Store) Facts(ctx context.Context, id string) (transcript.Facts, error) 
 const columns = `SELECT s.id, s.path, s.inode, s.read, s.parser, s.revision, s.repo, s.facts, k.archived_at IS NOT NULL
 	FROM sessions s LEFT JOIN kept k ON k.session_id = s.id `
 
-// Find returns the sessions that contain every word of the query, or a word
-// that starts with it, best match first. A blank query returns the most recent
-// ones. Sessions of scripts and those where nothing was asked are left out.
-func (s *Store) Find(ctx context.Context, query string, limit int) ([]Session, error) {
-	if strings.TrimSpace(query) == "" {
-		return s.query(ctx, columns+"WHERE s.listed ORDER BY s.active_at DESC, s.id LIMIT ?", limit)
+// Scope restricts a search to one side of the archive.
+type Scope int
+
+const (
+	Everywhere Scope = iota
+	NotArchived
+	Archived
+)
+
+// Query says which sessions to find.
+type Query struct {
+	Words string
+	Scope Scope
+	Since time.Time // last activity; zero for no limit
+	Limit int
+}
+
+// Get returns one session.
+func (s *Store) Get(ctx context.Context, id string) (Session, error) {
+	found, err := s.query(ctx, columns+"WHERE s.id = ?", id)
+	if err == nil && len(found) == 0 {
+		err = fmt.Errorf("no session %q", id)
 	}
-	match := expression(query)
+	if err != nil {
+		return Session{}, err
+	}
+	return found[0], nil
+}
+
+// Find returns the sessions that contain every word of the query, or a word
+// that starts with it, best match first. Without words, the most recent come
+// first. Sessions of scripts and those where nothing was asked are left out.
+func (s *Store) Find(ctx context.Context, q Query) ([]Session, error) {
+	where, args := "s.listed", []any{}
+	switch q.Scope {
+	case NotArchived:
+		where += " AND k.archived_at IS NULL"
+	case Archived:
+		where += " AND k.archived_at IS NOT NULL"
+	}
+	if !q.Since.IsZero() {
+		where += " AND s.active_at >= ?"
+		args = append(args, q.Since.Unix())
+	}
+	if strings.TrimSpace(q.Words) == "" {
+		return s.query(ctx, columns+"WHERE "+where+" ORDER BY s.active_at DESC, s.id LIMIT ?", append(args, q.Limit)...)
+	}
+	match := expression(q.Words)
 	if match == "" {
 		return nil, nil // only punctuation, which is not indexed
 	}
 	// The weights follow the columns of search: a title says more than a prompt.
-	return s.query(ctx, columns+`JOIN search ON search.rowid = s.num WHERE search MATCH ? AND s.listed
-		ORDER BY bm25(search, 10, 1, 5, 3, 3), s.active_at DESC, s.id LIMIT ?`, match, limit)
+	return s.query(ctx, columns+"JOIN search ON search.rowid = s.num WHERE "+where+` AND search MATCH ?
+		ORDER BY bm25(search, 10, 1, 5, 3, 3), s.active_at DESC, s.id LIMIT ?`, append(args, match, q.Limit)...)
 }
 
 // expression quotes each word, so that nothing is taken for FTS5 syntax. Words

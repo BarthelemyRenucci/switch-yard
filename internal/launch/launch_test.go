@@ -72,6 +72,23 @@ func TestNewRejectsBadAccount(t *testing.T) {
 	}
 }
 
+// They would replace the account that was asked for.
+func TestNewDropsCredentials(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "cswap"), nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	env := []string{"ANTHROPIC_API_KEY=x", "A=1", "ANTHROPIC_AUTH_TOKEN=x", "CLAUDE_CODE_OAUTH_TOKEN=x", "ANTHROPIC_MODEL=m"}
+	r, err := New("/", env, "1", nil)
+	if want := []string{"A=1", "ANTHROPIC_MODEL=m"}; err != nil || !slices.Equal(r.Env, want) {
+		t.Errorf("got %q, %v", r.Env, err)
+	}
+	if env[0] != "ANTHROPIC_API_KEY=x" {
+		t.Error("the environment of the caller was changed")
+	}
+}
+
 func TestFromProcess(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

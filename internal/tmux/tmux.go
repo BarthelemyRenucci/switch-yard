@@ -41,6 +41,7 @@ type Session struct {
 	// Claude Code registers it, or if it never does.
 	Account string
 	Dir     string
+	Resumes string // ID of the session it continues, if any
 }
 
 // NewSession starts Argv in a new detached session and returns the session ID.
@@ -61,10 +62,17 @@ func (s Server) NewSession(ctx context.Context, session Session) (id string, err
 
 	// No -c: tmux would expand formats in the directory name.
 	// tmux orders sessions by name, so the name is the time of creation.
-	args := []string{"-f", config.Name(), "new-session", "-d", "-P", "-F", "#{session_id}",
-		"-s", strconv.FormatInt(time.Now().UnixNano(), 10),
+	name := strconv.FormatInt(time.Now().UnixNano(), 10)
+	args := []string{"-f", config.Name(), "new-session", "-d", "-P", "-F", "#{session_id}", "-s", name,
 		"-x", strconv.Itoa(session.Width), "-y", strconv.Itoa(session.Height), "--"}
-	out, err := s.tmux(ctx, append(args, session.Argv...)...)
+	args = append(args, session.Argv...)
+	// In the same command, so that a session never runs without saying which
+	// one it continues. Escaped, the values hold no character that tmux or Panes
+	// would interpret.
+	for _, option := range [][2]string{{"@sy_account", session.Account}, {"@sy_dir", session.Dir}, {"@sy_resumes", session.Resumes}} {
+		args = append(args, ";", "set-option", "-t", "="+name+":", option[0], url.QueryEscape(option[1]))
+	}
+	out, err := s.tmux(ctx, args...)
 	if err != nil {
 		return "", err
 	}
@@ -75,12 +83,6 @@ func (s Server) NewSession(ctx context.Context, session Session) (id string, err
 		return id, fmt.Errorf("configure tmux: %w", err)
 	}
 	if _, err := s.tmux(ctx, "source-file", config.Name()); err != nil {
-		return id, fmt.Errorf("configure tmux: %w", err)
-	}
-
-	// Escaped, the values hold no character that tmux or Panes would interpret.
-	if _, err := s.tmux(ctx, "set-option", "-t", id, "@sy_account", url.QueryEscape(session.Account), ";",
-		"set-option", "-t", id, "@sy_dir", url.QueryEscape(session.Dir)); err != nil && s.Exists(ctx, id) {
 		return id, fmt.Errorf("configure tmux: %w", err)
 	}
 	return id, nil
@@ -94,11 +96,12 @@ type Pane struct {
 	Created   time.Time
 	Account   string // as given to Session, or empty
 	Dir       string // likewise
+	Resumes   string // likewise
 }
 
 // Panes lists the sessions of the private server. No server means no session.
 func (s Server) Panes(ctx context.Context) ([]Pane, error) {
-	out, err := s.tmux(ctx, "list-panes", "-a", "-F", "#{session_id} #{pane_pid} #{pane_dead} #{session_created} a#{@sy_account} d#{@sy_dir}")
+	out, err := s.tmux(ctx, "list-panes", "-a", "-F", "#{session_id} #{pane_pid} #{pane_dead} #{session_created} a#{@sy_account} d#{@sy_dir} r#{@sy_resumes}")
 	if err != nil {
 		if m := err.Error(); strings.Contains(m, "no server running") || strings.Contains(m, "error connecting to") {
 			return nil, nil
@@ -109,13 +112,14 @@ func (s Server) Panes(ctx context.Context) ([]Pane, error) {
 	for line := range strings.Lines(out) {
 		var p Pane
 		var dead, created int64
-		var account, dir string
-		if _, err := fmt.Sscan(line, &p.SessionID, &p.PID, &dead, &created, &account, &dir); err != nil {
+		var account, dir, resumes string
+		if _, err := fmt.Sscan(line, &p.SessionID, &p.PID, &dead, &created, &account, &dir, &resumes); err != nil {
 			return panes, fmt.Errorf("unexpected answer from tmux %q: %w", line, err)
 		}
 		// Values that cannot be decoded were not written by sy.
 		p.Account, _ = url.QueryUnescape(strings.TrimPrefix(account, "a"))
 		p.Dir, _ = url.QueryUnescape(strings.TrimPrefix(dir, "d"))
+		p.Resumes, _ = url.QueryUnescape(strings.TrimPrefix(resumes, "r"))
 		p.Dead, p.Created = dead == 1, time.Unix(created, 0)
 		panes = append(panes, p)
 	}

@@ -222,3 +222,12 @@ func TestReportsWriteError(t *testing.T) {
 		t.Error("want the write error")
 	}
 }
+
+func TestSessionOfAContainer(t *testing.T) {
+	d, _, home := healthy(t)
+	write(t, home, ".claude/sessions/11.json", `{"pid":11,"procStart":"1","sessionId":"far","pidDomain":"linux:other:pid:[1]"}`)
+	out, ok := report(t, d)
+	if !ok || !strings.Contains(out, "far may run in another container") || !strings.Contains(out, "sessions/11.json") {
+		t.Errorf("got %v:\n%s", ok, out)
+	}
+}

@@ -31,7 +31,7 @@ func sample(id string, day int, title string, prompts ...string) Session {
 
 func ids(t *testing.T, s *Store, query string) []string {
 	t.Helper()
-	found, err := s.Find(context.Background(), query, 10)
+	found, err := s.Find(context.Background(), Query{Words: query, Limit: 10})
 	if err != nil {
 		t.Fatalf("%q: %v", query, err)
 	}
@@ -59,7 +59,7 @@ func TestStoredSessions(t *testing.T) {
 	}
 	old.Archived, old.Revision, recent.Revision = true, 1, 1
 	other := open(t, path) // as another sy sees it
-	if got, err := other.Find(ctx, " ", 9); err != nil || !reflect.DeepEqual(got, []Session{recent, old}) {
+	if got, err := other.Find(ctx, Query{Words: " ", Limit: 9}); err != nil || !reflect.DeepEqual(got, []Session{recent, old}) {
 		t.Errorf("got %+v, %v", got, err)
 	}
 	if got, err := other.States(ctx); err != nil || !reflect.DeepEqual(got, map[string]State{"old": old.State, "recent": recent.State}) {
@@ -117,7 +117,7 @@ func TestArchiveSurvivesIndexing(t *testing.T) {
 	ctx, s := context.Background(), open(t, filepath.Join(t.TempDir(), "i"))
 	archived := func() bool {
 		t.Helper()
-		all, err := s.Find(ctx, "", 9)
+		all, err := s.Find(ctx, Query{Limit: 9})
 		if err != nil || len(all) != 1 {
 			t.Fatalf("got %v, %v", all, err)
 		}
@@ -242,8 +242,57 @@ func TestFind(t *testing.T) {
 			t.Errorf("%q: got %v, want %v", query, got, want)
 		}
 	}
-	if found, _ := s.Find(context.Background(), "", 2); len(found) != 2 {
+	if found, _ := s.Find(context.Background(), Query{Limit: 2}); len(found) != 2 {
 		t.Errorf("limit: got %d", len(found))
+	}
+}
+
+func TestScopeAndGet(t *testing.T) {
+	ctx, s := context.Background(), open(t, filepath.Join(t.TempDir(), "i"))
+	store(t, s, 3, sample("old", 1, "word"), sample("shelved", 5, "word"), sample("new", 9, "word"))
+	if err := s.Archive(ctx, "shelved", true); err != nil {
+		t.Fatal(err)
+	}
+	since := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+	for _, words := range []string{"", "word"} {
+		for _, tt := range []struct {
+			q    Query
+			want string
+		}{
+			{Query{}, "new shelved old"}, {Query{Scope: NotArchived}, "new old"}, {Query{Scope: Archived}, "shelved"},
+			{Query{Since: since}, "new shelved"}, {Query{Since: since, Scope: NotArchived}, "new"},
+		} {
+			tt.q.Words, tt.q.Limit = words, 9
+			found, err := s.Find(ctx, tt.q)
+			var got []string
+			for _, v := range found {
+				got = append(got, v.ID)
+			}
+			if err != nil || strings.Join(got, " ") != tt.want {
+				t.Errorf("%+v: got %v, %v; want %s", tt.q, got, err, tt.want)
+			}
+		}
+	}
+	if v, err := s.Get(ctx, "shelved"); err != nil || !v.Archived || v.ID != "shelved" {
+		t.Errorf("got %+v, %v", v, err)
+	}
+	if _, err := s.Get(ctx, "absent"); err == nil {
+		t.Error("want an error")
+	}
+}
+
+// A session is indexed before anything is asked, then grows.
+func TestSessionBecomesListed(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "i"))
+	store(t, s, 2, sample("a", 1, ""), sample("b", 5, "b"))
+	if got := ids(t, s, ""); !slices.Equal(got, []string{"b"}) {
+		t.Errorf("got %v", got)
+	}
+	v := sample("a", 9, "a")
+	v.Revision = 1
+	store(t, s, 1, v)
+	if got := ids(t, s, ""); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("got %v", got)
 	}
 }
 
@@ -287,7 +336,7 @@ func TestMigrationsKeepWhatCannotBeRebuilt(t *testing.T) {
 	defer func() { migrations = saved }()
 	migrations = append(slices.Clone(saved), "ALTER TABLE sessions ADD COLUMN extra TEXT")
 	s = open(t, path)
-	if all, err := s.Find(ctx, "x", 9); err != nil || len(all) != 1 || !all[0].Archived {
+	if all, err := s.Find(ctx, Query{Words: "x", Limit: 9}); err != nil || len(all) != 1 || !all[0].Archived {
 		t.Errorf("got %+v, %v", all, err)
 	}
 	s.Close()

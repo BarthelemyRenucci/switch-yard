@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -13,8 +15,10 @@ import (
 
 	"github.com/BarthelemyRenucci/switch-yard/internal/board"
 	"github.com/BarthelemyRenucci/switch-yard/internal/command"
+	"github.com/BarthelemyRenucci/switch-yard/internal/feed"
 	"github.com/BarthelemyRenucci/switch-yard/internal/launch"
 	"github.com/BarthelemyRenucci/switch-yard/internal/layout"
+	"github.com/BarthelemyRenucci/switch-yard/internal/store"
 	"github.com/BarthelemyRenucci/switch-yard/internal/tmux"
 	"github.com/BarthelemyRenucci/switch-yard/internal/tui"
 )
@@ -33,8 +37,11 @@ func popupBoard(ctx context.Context, files layout.Layout, pid int, client string
 		return err
 	}
 	return runBoard(ctx, files, server, pid, func(c board.Card) tea.Cmd {
-		if c.PID == pid { // already shown; tmux would report a move all the same
+		switch {
+		case c.PID == pid: // already shown; tmux would report a move all the same
 			return func() tea.Msg { return tui.Joined{Quit: true} }
+		case c.Ended():
+			return resumeCommand(ctx, server, true, c.ID, strconv.Itoa(pid), client)
 		}
 		return func() tea.Msg { return tui.Joined{Err: joinError(server.Show(ctx, client, c.TmuxID)), Quit: true} }
 	})
@@ -52,13 +59,50 @@ func standingBoard(ctx context.Context, files layout.Layout) error {
 		return err
 	}
 	return runBoard(ctx, files, server, 0, func(c board.Card) tea.Cmd {
-		cmd := exec.CommandContext(ctx, "tmux", server.AttachFromBoard(c.TmuxID)...)
-		cmd.Env = env
-		// Let tmux restore the terminal if sy is told to stop meanwhile.
-		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-		cmd.WaitDelay = 2 * time.Second
-		return tea.ExecProcess(cmd, func(err error) tea.Msg { return tui.Joined{Err: joinError(err)} })
+		if c.Ended() {
+			return resumeCommand(ctx, server, false, c.ID)
+		}
+		return foreground(ctx, env, "tmux", server.AttachFromBoard(c.TmuxID), func(err error, _ string) tea.Msg {
+			return tui.Joined{Err: joinError(err)}
+		})
 	})
+}
+
+// resumeCommand resumes a session in a process of its own: it may ask for the
+// account, and then becomes the tmux client.
+func resumeCommand(ctx context.Context, server tmux.Server, quit bool, args ...string) tea.Cmd {
+	return foreground(ctx, server.Env, server.Self, append([]string{"_resume"}, args...), func(err error, output string) tea.Msg {
+		if err != nil {
+			err = resumeError(output)
+		}
+		return tui.Joined{Err: err, Quit: quit}
+	})
+}
+
+// resumeError returns what sy reported, which its first line sums up. It
+// reports nothing once it has become the tmux client.
+func resumeError(output string) error {
+	err := joinError(errors.New(output))
+	for line := range strings.Lines(output) {
+		message, ok := strings.CutPrefix(strings.TrimSpace(line), "sy: ")
+		if ok && !strings.HasPrefix(message, "warning: ") {
+			err = errors.New(message)
+		}
+	}
+	return err
+}
+
+// foreground lends the terminal to a program. done receives what it wrote to
+// its standard error.
+func foreground(ctx context.Context, env []string, name string, args []string, done func(error, string) tea.Msg) tea.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = env
+	var problems strings.Builder
+	cmd.Stderr = &problems
+	// Let it restore the terminal if sy is told to stop meanwhile.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 2 * time.Second
+	return tea.ExecProcess(cmd, func(err error) tea.Msg { return done(err, problems.String()) })
 }
 
 // joinError replaces the message of tmux, which names internal identifiers.
@@ -69,11 +113,34 @@ func joinError(err error) error {
 	return errors.New("this session cannot be opened; it may have ended")
 }
 
-func runBoard(ctx context.Context, files layout.Layout, server tmux.Server, current int, join func(board.Card) tea.Cmd) error {
-	load := func() board.Snapshot { return board.Read(ctx, files, server, procRoot) }
-	_, err := tea.NewProgram(tui.New(load, join, current), tea.WithContext(ctx)).Run()
+func runBoard(ctx context.Context, files layout.Layout, server tmux.Server, current int, open func(board.Card) tea.Cmd) error {
+	do := tui.Actions{
+		Live:    func() board.Snapshot { return feed.Live(ctx, files, server, procRoot) },
+		Past:    func(words string, live []string) board.Past { return feed.Past(ctx, files, words, live) },
+		Open:    open,
+		Archive: func(id string, archived bool) error { return archive(ctx, files, id, archived) },
+	}
+	_, err := tea.NewProgram(tui.New(do, current), tea.WithContext(ctx), tea.WithoutSignalHandler()).Run()
 	if ctx.Err() != nil {
 		return nil // interrupted by the user, or the terminal is gone
 	}
 	return err
+}
+
+func archive(ctx context.Context, files layout.Layout, id string, archived bool) error {
+	s, err := store.Open(ctx, files.Index())
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.Archive(ctx, id, archived)
+}
+
+// archiveProcess archives the session of a process that is about to be ended.
+func archiveProcess(ctx context.Context, files layout.Layout, server tmux.Server, pid int) error {
+	c, _ := feed.Live(ctx, files, server, procRoot).Find(pid)
+	if c.ID == "" {
+		return nil // nothing was ever asked there
+	}
+	return archive(ctx, files, c.ID, true)
 }

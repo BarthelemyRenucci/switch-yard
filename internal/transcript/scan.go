@@ -13,9 +13,9 @@ import (
 	"github.com/BarthelemyRenucci/switch-yard/internal/session"
 )
 
-// Version changes whenever Scan would read the same transcript differently, so
-// that transcripts already read are read again.
-const Version = 1
+// Version must change whenever Scan would read the same transcript differently,
+// or when the fields of Facts change: transcripts are then read again.
+const Version = 2
 
 // PR is a pull request that a session worked on.
 type PR struct {
@@ -125,7 +125,9 @@ func (f *Facts) add(line []byte) {
 		if f.CWD == "" {
 			f.CWD = e.CWD
 		}
-		set(&f.Branch, e.Branch)
+		if e.Branch != "HEAD" { // what Claude Code notes when there is no branch
+			set(&f.Branch, e.Branch)
+		}
 		set(&f.Entrypoint, e.Entrypoint)
 		f.addPrompt(e.prompt())
 	case "attachment":

@@ -13,7 +13,7 @@ import (
 )
 
 func TestNewSessionReportsFailures(t *testing.T) {
-	for _, failing := range []string{"new-session", "set-option", "set-environment", "source-file"} {
+	for _, failing := range []string{"new-session", "set-environment", "source-file"} {
 		s := Server{Self: "/bin/sy", Run: func(_ context.Context, _ []string, _ string, args ...string) (string, error) {
 			if slices.Contains(args, failing) {
 				return "", errors.New("refused")
@@ -27,29 +27,23 @@ func TestNewSessionReportsFailures(t *testing.T) {
 	}
 }
 
-func TestNewSessionKeepsAccountAndDirectory(t *testing.T) {
+// A session must say what it is from its creation: whatever comes later can fail.
+func TestNewSessionIsDescribedAtOnce(t *testing.T) {
 	var got []string
-	gone := false
 	s := Server{Run: func(_ context.Context, _ []string, _ string, args ...string) (string, error) {
-		if slices.Contains(args, "set-option") {
-			got = args[2:]
-		}
-		if gone && (slices.Contains(args, "set-option") || slices.Contains(args, "has-session")) {
-			return "", errors.New("no such session")
+		if slices.Contains(args, "new-session") {
+			got = args
 		}
 		return "$7\n", nil
 	}}
-	session := Session{Argv: []string{"x"}, Account: "a@example.com", Dir: "/a b;"}
-	if _, err := s.NewSession(context.Background(), session); err != nil {
+	if _, err := s.NewSession(context.Background(), Session{Argv: []string{"x"}, Account: "a@example.com", Dir: "/a b;", Resumes: "x-1"}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"set-option", "-t", "$7", "@sy_account", "a%40example.com", ";", "set-option", "-t", "$7", "@sy_dir", "%2Fa+b%3B"}
-	if !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
-	}
-	gone = true // the caller explains that the session has ended
-	if id, err := s.NewSession(context.Background(), session); id != "$7" || err != nil {
-		t.Errorf("ended session: got %q, %v", id, err)
+	target := "=" + got[slices.Index(got, "-s")+1] + ":"
+	want := []string{"--", "x", ";", "set-option", "-t", target, "@sy_account", "a%40example.com",
+		";", "set-option", "-t", target, "@sy_dir", "%2Fa+b%3B", ";", "set-option", "-t", target, "@sy_resumes", "x-1"}
+	if got = got[slices.Index(got, "--"):]; !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }
 
@@ -86,7 +80,7 @@ func TestOnlyThePrivateServerIsAddressed(t *testing.T) {
 	if err := s.Show(context.Background(), "/dev/pts/1", "$1"); err != nil {
 		t.Fatal(err)
 	}
-	if calls != 5 {
+	if calls != 4 {
 		t.Errorf("got %d calls", calls)
 	}
 }
@@ -144,15 +138,15 @@ func TestCopyCommand(t *testing.T) {
 func TestPanes(t *testing.T) {
 	answer, failure := "", error(nil)
 	s := Server{Run: func(context.Context, []string, string, ...string) (string, error) { return answer, failure }}
-	answer = "$0 10 0 1700000000 a d\n$12 11 1 1700000001 a2 d%2Fa+b%3B%0A%23\n"
+	answer = "$0 10 0 1700000000 a d r\n$12 11 1 1700000001 a2 d%2Fa+b%3B%0A%23 rx-1\n"
 	want := []Pane{
 		{SessionID: "$0", PID: 10, Created: time.Unix(1700000000, 0)},
-		{SessionID: "$12", PID: 11, Dead: true, Created: time.Unix(1700000001, 0), Account: "2", Dir: "/a b;\n#"},
+		{SessionID: "$12", PID: 11, Dead: true, Created: time.Unix(1700000001, 0), Account: "2", Dir: "/a b;\n#", Resumes: "x-1"},
 	}
 	if got, err := s.Panes(context.Background()); err != nil || !slices.Equal(got, want) {
 		t.Errorf("got %+v, %v", got, err)
 	}
-	answer = "$0 x 0 0 a d"
+	answer = "$0 x 0 0 a d r"
 	if _, err := s.Panes(context.Background()); err == nil {
 		t.Error("unexpected answer: want an error")
 	}

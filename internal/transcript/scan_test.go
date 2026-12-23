@@ -40,6 +40,7 @@ not json
 {"type":"session-owner","accountUuid":"u1","organizationUuid":"o1"}
 {"type":"assistant","timestamp":"2026-01-02T11:00:00Z","cwd":"/noise"}
 {"type":"user","timestamp":12,"cwd":"/b","gitBranch":["odd"],"message":7}
+{"type":"user","gitBranch":"HEAD"}
 {"type":"custom-title","customTitle":"Mine"}
 `
 

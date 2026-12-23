@@ -1,4 +1,4 @@
-package board
+package feed
 
 import (
 	"fmt"
@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BarthelemyRenucci/switch-yard/internal/account"
+	"github.com/BarthelemyRenucci/switch-yard/internal/board"
 	"github.com/BarthelemyRenucci/switch-yard/internal/overview"
 	"github.com/BarthelemyRenucci/switch-yard/internal/session"
 	"github.com/BarthelemyRenucci/switch-yard/internal/tmux"
@@ -38,6 +39,9 @@ func TestCards(t *testing.T) {
 	dead, byEmail, unmanaged := pane(8, 999), pane(6, 996), pane(7, 995)
 	dead.Dead, byEmail.Account, unmanaged.Account = true, "a@example.com", "alias"
 	panes := []tmux.Pane{pane(1, 1), pane(3, 1), pane(4, 1), pane(5, 10), byEmail, unmanaged, dead, pane(9, 20), pane(10, 20)}
+	for i := range panes {
+		panes[i].Resumes = fmt.Sprintf("r%d", panes[i].PID)
+	}
 	got := cards(o, panes, true, at(1000))
 
 	type row struct {
@@ -68,7 +72,11 @@ func TestCards(t *testing.T) {
 	if len(got) != len(want) {
 		t.Fatalf("got %d cards, want %d: %+v", len(got), len(want), got)
 	}
+	resumed := map[int]string{5: "r5", 6: "r6", 7: "r7", 10: "r10"} // not 8: nothing runs there
 	for i, c := range got {
+		if c.ID != resumed[c.PID] {
+			t.Errorf("card %d has the ID %q", c.PID, c.ID)
+		}
 		r := row{c.PID, c.TmuxID, c.External, c.Column, c.Title, c.Repo, c.Detail, 0, c.Since.Unix()}
 		if c.Account != nil {
 			r.account = c.Account.Number
@@ -78,7 +86,7 @@ func TestCards(t *testing.T) {
 		}
 	}
 
-	s := Snapshot{Cards: got}
+	s := board.Snapshot{Cards: got}
 	if n := s.Waiting(0); n != 4 {
 		t.Errorf("waiting: got %d, want 4 (1, 5, 7 and 8; not the external 2)", n)
 	}
@@ -97,7 +105,7 @@ func TestCards(t *testing.T) {
 func TestCardsWithoutTmux(t *testing.T) {
 	o := overview.Overview{Sessions: []overview.Session{live(1, session.StatusWaiting, 1)}}
 	got := cards(o, nil, false, at(1000))
-	if len(got) != 1 || got[0].External || got[0].TmuxID != "" || (Snapshot{Cards: got}).Waiting(0) != 1 {
+	if len(got) != 1 || got[0].External || got[0].TmuxID != "" || (board.Snapshot{Cards: got}).Waiting(0) != 1 {
 		t.Errorf("got %+v", got)
 	}
 }

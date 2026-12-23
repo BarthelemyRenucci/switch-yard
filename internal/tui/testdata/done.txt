@@ -1,0 +1,12 @@
+IDLE 6                    DONE 2                    ARCHIVED 1  ‹ NEED 2  ‹ RUN…
+┃ Idle 0                  ┃ title done              █ title shelved           
+┃ ● app  main             ┃ ● app                   █ ● app                   
+┃ 1 a@example.com         ┃ account ?               █ account ?               
+┃ now                     ┃ 2d · #42                █ 2d · #42                
+                                                                              
+┃ Idle 1                  ┃ title gone                                        
+┃ ● app  main             ┃ ● app                                             
+┃ 1 a@example.com         ┃ account ?                                         
+┃ 1h                      ┃ directory is gone · 2d…                           
+  ↓ 4 more                                                                    
+RET open  a archive  C-s search  C-n/C-p/C-f/C-b move  C-g close

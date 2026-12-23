@@ -41,7 +41,22 @@ func New(dir string, env []string, account string, claudeArgs []string) (Request
 		return Request{}, err
 	}
 	argv := append([]string{cswap, "run", account, "--"}, claudeArgs...)
+	// claude-swap leaves them when the account is the default login. The session
+	// would then use them instead of the account that was asked for.
+	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(credentialVars, name)
+	})
 	return Request{Dir: dir, Argv: argv, Env: env}, nil
+}
+
+// credentialVars take precedence over the login of Claude Code.
+var credentialVars = []string{
+	"ANTHROPIC_API_KEY",
+	"ANTHROPIC_AUTH_TOKEN",
+	"CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+	"CLAUDE_CODE_OAUTH_TOKEN",
+	"CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
 }
 
 // Save writes the request to a file only the user can read. Exec removes it.

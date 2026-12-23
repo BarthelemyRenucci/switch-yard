@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -229,5 +230,66 @@ func TestReadRealProcess(t *testing.T) {
 	_ = cmd.Wait()
 	if got, err := f.read(); err != nil || len(got) != 0 {
 		t.Errorf("killed: got %+v, %v", got, err)
+	}
+}
+
+// A container that shares the directory has its own PIDs: they mean nothing here.
+func TestReadOtherDomain(t *testing.T) {
+	f := newFixture(t, 1)
+	const here, there = "linux:m:pid:[1]", "linux:m:pid:[2]"
+	entry := func(pid int, domain string) {
+		f.process(pid, "S", "100")
+		f.entry(0, fmt.Sprintf("%d.json", pid), fmt.Sprintf(`{"pid":%d,"procStart":"100","sessionId":"s%d","pidDomain":%q}`, pid, pid, domain))
+	}
+	entry(1, here)
+	entry(2, there)
+	entry(3, "")
+	f.entry(0, "4.json", `{"pid":4,"procStart":"1","sessionId":"s4","pidDomain":"`+there+`"}`) // no such process here
+	r := Reader{ConfigDirs: f.dirs, ProcRoot: f.proc, Domain: here}.Read()
+	if r.Err != nil || len(r.Live) != 2 || len(r.Foreign) != 2 || r.Foreign["s2"] == "" || filepath.Base(r.Foreign["s4"]) != "4.json" {
+		t.Errorf("got %+v", r)
+	}
+	if r = (Reader{ConfigDirs: f.dirs, ProcRoot: f.proc}).Read(); len(r.Live) != 3 || len(r.Foreign) != 1 || r.Foreign["s4"] == "" {
+		t.Errorf("without a known domain: got %+v", r)
+	}
+}
+
+// Half written, an entry must not pass for the one of a session that has ended.
+func TestReadUnknownEntry(t *testing.T) {
+	f := newFixture(t, 1)
+	const other = `{"pid":4,"procStart":"1","sessionId":"s4","pidDomain":"linux:m:pid:[2]"}`
+	f.entry(0, "4.json", other[:40])
+	r := Reader{ConfigDirs: f.dirs, ProcRoot: f.proc, Domain: "linux:m:pid:[1]"}
+	if got := r.Read(); got.Err != nil || len(got.Unknown) != 1 || filepath.Base(got.Unknown[0]) != "4.json" {
+		t.Errorf("got %+v", got)
+	}
+	// Nobody has been writing it for a while: it is a leftover.
+	old := time.Now().Add(-2 * writeTime)
+	if err := os.Chtimes(filepath.Join(f.dirs[0], "sessions", "4.json"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Read(); got.Err != nil || len(got.Unknown)+len(got.Foreign) != 0 {
+		t.Errorf("got %+v", got)
+	}
+	// One that names its session only concerns that session.
+	f.entry(0, "5.json", `{"sessionId":"s5"}`)
+	if got := r.Read(); got.Err != nil || len(got.Unknown) != 0 || got.Foreign["s5"] == "" {
+		t.Errorf("got %+v", got)
+	}
+	reads := 0
+	r.readFile = func(string) ([]byte, error) {
+		if reads++; reads < 3 {
+			return []byte(other[:40]), nil
+		}
+		return []byte(other), nil
+	}
+	if got := r.Read(); len(got.Unknown) != 0 || got.Foreign["s4"] == "" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestLocalDomain(t *testing.T) {
+	if got := LocalDomain(); got != "" && !regexp.MustCompile(`^linux:[0-9a-f]+:pid:\[\d+\]$`).MatchString(got) {
+		t.Errorf("got %q", got)
 	}
 }

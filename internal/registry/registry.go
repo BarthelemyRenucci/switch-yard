@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -24,12 +25,16 @@ import (
 type Reader struct {
 	ConfigDirs []string
 	ProcRoot   string // normally /proc
+	// Domain names the machine and PID namespace of ProcRoot, as Claude Code does.
+	// It is empty when unknown.
+	Domain string
 
 	readFile func(string) ([]byte, error) // replaced in tests; nil means os.ReadFile
 }
 
 type entry struct {
 	PID        int    `json:"pid"`
+	PIDDomain  string `json:"pidDomain"`
 	ProcStart  string `json:"procStart"`
 	SessionID  string `json:"sessionId"`
 	CWD        string `json:"cwd"`
@@ -46,12 +51,18 @@ type entry struct {
 type Result struct {
 	Live       []session.Live
 	Unreadable []int // PIDs of running processes whose entry makes no sense
-	Err        error // every problem met along the way
+	// Foreign holds the sessions of another machine or container that shares the
+	// directory: file by session ID. Whether they still run cannot be known here.
+	Foreign map[string]string
+	// Unknown holds the files that make no sense although they have just been
+	// written, and whose process is not here: another container may be writing one.
+	Unknown []string
+	Err     error // every problem met along the way
 }
 
 // Read returns the sessions whose process is running.
 func (r Reader) Read() Result {
-	var all Result
+	all := Result{Foreign: map[string]string{}}
 	var problems []error
 	for _, dir := range r.ConfigDirs {
 		one := r.readDir(filepath.Join(dir, "sessions"))
@@ -60,6 +71,8 @@ func (r Reader) Read() Result {
 		}
 		all.Live = append(all.Live, one.Live...)
 		all.Unreadable = append(all.Unreadable, one.Unreadable...)
+		maps.Copy(all.Foreign, one.Foreign)
+		all.Unknown = append(all.Unknown, one.Unknown...)
 		problems = append(problems, one.Err)
 	}
 	all.Err = errors.Join(problems...)
@@ -67,6 +80,7 @@ func (r Reader) Read() Result {
 }
 
 func (r Reader) readDir(dir string) (result Result) {
+	result.Foreign = map[string]string{}
 	files, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return result // no session was ever started with this directory
@@ -82,18 +96,35 @@ func (r Reader) readDir(dir string) (result Result) {
 		if !ok {
 			continue
 		}
-		s, running, err := r.readEntry(filepath.Join(dir, f.Name()), pid)
-		if err != nil {
+		path := filepath.Join(dir, f.Name())
+		s, found, err := r.readEntry(path, pid)
+		switch {
+		case err != nil:
 			problems = append(problems, err)
 			result.Unreadable = append(result.Unreadable, pid)
-			continue
-		}
-		if running {
+		case found == running:
 			result.Live = append(result.Live, s)
+		case found == foreign:
+			result.Foreign[s.ID] = path
+		case found == unknown:
+			result.Unknown = append(result.Unknown, path)
 		}
 	}
 	result.Err = errors.Join(problems...)
 	return result
+}
+
+// LocalDomain returns the domain of this process, or "" when it is unknown.
+func LocalDomain() string {
+	machine, err := os.ReadFile("/etc/machine-id")
+	if err != nil {
+		return ""
+	}
+	namespace, err := os.Readlink("/proc/self/ns/pid")
+	if err != nil {
+		return ""
+	}
+	return "linux:" + strings.TrimSpace(string(machine)) + ":" + namespace
 }
 
 func pidFromName(name string) (int, bool) {
@@ -105,25 +136,46 @@ func pidFromName(name string) (int, bool) {
 	return pid, err == nil && pid > 0 && strconv.Itoa(pid) == base
 }
 
-func (r Reader) readEntry(path string, pid int) (s session.Live, running bool, err error) {
-	// Check the process first: a leftover file from a crash is not a problem
-	// worth reporting, whatever it contains.
+type finding int
+
+const (
+	ended finding = iota
+	running
+	foreign
+	unknown
+)
+
+func (r Reader) readEntry(path string, pid int) (s session.Live, found finding, err error) {
 	start, err := r.processStart(pid)
 	if err != nil {
-		return s, false, err
-	}
-	if start == "" {
-		return s, false, nil
+		return s, ended, err
 	}
 	e, err := r.loadEntry(path, pid)
 	if errors.Is(err, fs.ErrNotExist) {
-		return s, false, nil // the session ended after the directory was listed
+		return s, ended, nil // the session ended after the directory was listed
+	}
+	if err != nil && start == "" {
+		// Not a problem worth reporting: it is probably a leftover from a crash.
+		if e.SessionID != "" {
+			return session.Live{ID: e.SessionID}, foreign, nil
+		}
+		if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) < writeTime {
+			return s, unknown, nil
+		}
+		return s, ended, nil
 	}
 	if err != nil {
-		return s, false, err
+		return s, ended, err
 	}
-	if e.ProcStart != start {
-		return s, false, nil // the PID now belongs to another process
+	// The PID of another domain means nothing here, and could be the one of an
+	// unrelated process. When the local domain is unknown, only a process that
+	// is found is certainly local.
+	here := e.ProcStart == start
+	if e.PIDDomain != "" && (r.Domain != "" && e.PIDDomain != r.Domain || r.Domain == "" && !here) {
+		return session.Live{ID: e.SessionID}, foreign, nil
+	}
+	if !here {
+		return s, ended, nil // a leftover from a crash
 	}
 	s = session.Live{
 		PID:        e.PID,
@@ -139,21 +191,25 @@ func (r Reader) readEntry(path string, pid int) (s session.Live, running bool, e
 	if e.StatusAt > 0 {
 		s.StatusSince = time.UnixMilli(e.StatusAt)
 	}
-	return s, true, nil
+	return s, running, nil
 }
 
 const (
 	readAttempts = 4
 	readRetry    = 5 * time.Millisecond
+	// writeTime is far more than it takes to write an entry.
+	writeTime = time.Minute
 )
 
 // loadEntry reads an entry, trying again when it is malformed: Claude Code
-// rewrites the file in place, so a read can catch it half written.
+// rewrites the file in place, so a read can catch it half written. With an error,
+// only the session ID may be set.
 func (r Reader) loadEntry(path string, pid int) (entry, error) {
 	readFile := r.readFile
 	if readFile == nil {
 		readFile = os.ReadFile
 	}
+	var e entry
 	var problem error
 	for attempt := range readAttempts {
 		if attempt > 0 {
@@ -163,13 +219,13 @@ func (r Reader) loadEntry(path string, pid int) (entry, error) {
 		if err != nil {
 			return entry{}, fmt.Errorf("read live session: %w", err)
 		}
-		e, err := parseEntry(data, pid)
+		e, err = parseEntry(data, pid)
 		if err == nil {
 			return e, nil
 		}
 		problem = fmt.Errorf("parse %s: %w", path, err)
 	}
-	return entry{}, problem
+	return entry{SessionID: e.SessionID}, problem
 }
 
 func parseEntry(data []byte, pid int) (entry, error) {
@@ -182,7 +238,7 @@ func parseEntry(data []byte, pid int) (entry, error) {
 		return entry{}, err
 	}
 	if e.PID != pid || e.SessionID == "" || e.ProcStart == "" {
-		return entry{}, errors.New("pid, sessionId or procStart is missing or wrong")
+		return entry{SessionID: e.SessionID}, errors.New("pid, sessionId or procStart is missing or wrong")
 	}
 	return e, nil
 }

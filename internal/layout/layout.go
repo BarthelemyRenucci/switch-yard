@@ -31,8 +31,12 @@ func New(home, xdgDataHome string) Layout {
 	return Layout{home: home, data: data, swapRoot: filepath.Join(data, "claude-swap")}
 }
 
-// Index is the index of past sessions, the only file that sy keeps.
+// Index is the index of past sessions.
 func (l Layout) Index() string { return filepath.Join(l.data, "switch-yard", "index.db") }
+
+// ResumeLock prevents two sy from resuming a session together. It stands beside
+// the index, whose directory exists by then.
+func (l Layout) ResumeLock() string { return filepath.Join(l.data, "switch-yard", "resume.lock") }
 
 // ClaudeDir is the configuration directory of the default login.
 func (l Layout) ClaudeDir() string { return filepath.Join(l.home, ".claude") }

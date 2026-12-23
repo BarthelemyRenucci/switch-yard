@@ -13,9 +13,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/BarthelemyRenucci/switch-yard/internal/board"
 	"github.com/BarthelemyRenucci/switch-yard/internal/command"
 	"github.com/BarthelemyRenucci/switch-yard/internal/doctor"
+	"github.com/BarthelemyRenucci/switch-yard/internal/feed"
 	"github.com/BarthelemyRenucci/switch-yard/internal/launch"
 	"github.com/BarthelemyRenucci/switch-yard/internal/layout"
 	"github.com/BarthelemyRenucci/switch-yard/internal/statusline"
@@ -24,16 +24,17 @@ import (
 
 const usage = `usage:
   sy [-a account] [-- claude arguments]   start a session in this directory
-  sy board                                show the live sessions, open one with RET
+  sy board                                show the sessions, open or resume one with RET
   sy find [words]                         search past sessions, all of them without words
+  sy resume <id>                          continue a session that has ended
   sy index                                update the index of past sessions
   sy doctor                               check the setup and list live sessions
 
 in a session:
-  C-x b                 board of the live sessions
+  C-x b                 board of the sessions
   C-x Right, C-x Left   next, previous session
   C-x C-f               new session in the same directory
-  C-x k                 end the session
+  C-x k                 end the session and archive it
   C-x C-c               leave the session running (detach)
   C-x C-x               send C-x to Claude Code
 `
@@ -42,7 +43,16 @@ const procRoot = "/proc"
 
 func main() {
 	// Closing the terminal must not skip the removal of temporary files.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
+	signals := []os.Signal{syscall.SIGHUP, syscall.SIGTERM}
+	if len(os.Args) > 1 && (os.Args[1] == "board" || os.Args[1] == "_board") {
+		// C-c is a key on the board. It is a signal only while the board lends the
+		// terminal to a program that asks a question, and is then for that program.
+		// Caught rather than ignored: programs inherit what is ignored.
+		signal.Notify(make(chan os.Signal, 1), os.Interrupt)
+	} else {
+		signals = append(signals, os.Interrupt)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
@@ -109,6 +119,8 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 
 	case len(args) == 1 && name == "index":
 		return updateIndex(ctx, files, stdout)
+	case len(args) == 2 && name == "resume":
+		return starter.resume(ctx, args[1], false)
 	case name == "find":
 		return find(ctx, files, strings.Join(args[1:], " "), stdout, stderr)
 
@@ -124,7 +136,7 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		if err != nil {
 			return err
 		}
-		snapshot := board.Read(ctx, files, server, procRoot) // sy doctor reports its errors
+		snapshot := feed.Live(ctx, files, server, procRoot) // sy doctor reports its errors
 		_, err = fmt.Fprintln(stdout, statusline.Render(snapshot, pid, args[2] == "1"))
 		return err
 	case len(args) == 2 && name == "_moved":
@@ -133,6 +145,24 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 			return err
 		}
 		return server.Moved(ctx, args[1])
+	case len(args) == 2 && name == "_archive":
+		pid, err := strconv.Atoi(args[1])
+		if err != nil {
+			return errUsage
+		}
+		server, err := newServer(os.Environ())
+		if err != nil {
+			return err
+		}
+		return archiveProcess(ctx, files, server, pid)
+	case len(args) == 2 && name == "_resume":
+		return starter.resume(ctx, args[1], true)
+	case len(args) == 4 && name == "_resume":
+		pid, err := strconv.Atoi(args[2])
+		if err != nil {
+			return errUsage
+		}
+		return starter.resumeBeside(ctx, args[1], pid, args[3])
 	case len(args) == 3 && name == "_board":
 		pid, err := strconv.Atoi(args[1])
 		if err != nil {

@@ -48,7 +48,7 @@ func find(ctx context.Context, files layout.Layout, query string, stdout, stderr
 	if err != nil {
 		fmt.Fprintln(stderr, "sy: warning:", printable(err))
 	}
-	found, err := s.Find(ctx, query, findLimit+1)
+	found, err := s.Find(ctx, store.Query{Words: query, Limit: findLimit + 1})
 	if err != nil {
 		return err
 	}

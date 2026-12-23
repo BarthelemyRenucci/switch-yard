@@ -3,6 +3,7 @@ package overview
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/BarthelemyRenucci/switch-yard/internal/account"
 	"github.com/BarthelemyRenucci/switch-yard/internal/layout"
@@ -23,8 +24,12 @@ type Overview struct {
 	AccountsErr error
 	Sessions    []Session
 	SessionsErr error
-	Automated   []int // PIDs left out because no one interacts with them
-	Unreadable  []int // PIDs whose registry entry makes no sense
+	Automated   []int             // PIDs left out because no one interacts with them
+	Unreadable  []int             // PIDs whose registry entry makes no sense
+	Running     map[string]bool   // IDs of the sessions that run here
+	Elsewhere   map[string]string // registry file of those that may run elsewhere, by ID
+	// RunningErr is set when a session that runs may be missing from the above.
+	RunningErr error
 }
 
 // Read takes a new overview.
@@ -33,14 +38,21 @@ func Read(l layout.Layout, procRoot string) Overview {
 	o.Accounts, o.AccountsErr = account.Load(l.SwapAccounts())
 
 	dirs, dirsErr := l.ConfigDirs()
-	live := registry.Reader{ConfigDirs: dirs, ProcRoot: procRoot}.Read()
+	live := registry.Reader{ConfigDirs: dirs, ProcRoot: procRoot, Domain: registry.LocalDomain()}.Read()
 	problems := []error{dirsErr, live.Err}
 	o.Unreadable = live.Unreadable
+	o.Running = map[string]bool{}
+	o.Elsewhere = live.Foreign
+	o.RunningErr = errors.Join(dirsErr, live.Err)
+	for _, path := range live.Unknown {
+		o.RunningErr = errors.Join(o.RunningErr, fmt.Errorf("%s is being written; try again in a minute", path))
+	}
 
 	// The account comes from the configuration directory, not from the
 	// transcript: `cswap switch` changes the login under a running session.
 	byDir := map[string]*account.Account{}
 	for _, s := range live.Live {
+		o.Running[s.ID] = true
 		if s.Automated() {
 			o.Automated = append(o.Automated, s.PID)
 			continue

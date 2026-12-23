@@ -1,6 +1,6 @@
-RUNNING 0                 NEEDS YOU 0               IDLE 0                    
+RUNNING 0                 NEEDS YOU 0               IDLE 0  › DONE 0  › ARCH 0
 No live session. Run sy in a project to start one.                              
                                                                               
                                                                               
                                                                               
-RET open  C-n/C-p/C-f/C-b move  C-s search  C-g close
+RET open  a archive  C-s search  C-n/C-p/C-f/C-b move  C-g close

@@ -1,4 +1,4 @@
-RUNNING 1                 NEEDS YOU 0               IDLE 0                    
+RUNNING 1                 NEEDS YOU 0               IDLE 0  › DONE 0  › ARCH 0
 █ (here) Fix login                                                            
 █ ● app                                                                       
 █ 1 a@example.com                                                             

@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -58,8 +60,15 @@ func (d Doctor) Report(ctx context.Context, w io.Writer) (ok bool, err error) {
 	if n := len(o.Automated); n > 0 {
 		summary += fmt.Sprintf(", %d automated not shown", n)
 	}
+	var problems []string
 	if o.SessionsErr != nil {
-		p.result("sessions", warn(summary+"\n"+o.SessionsErr.Error()))
+		problems = append(problems, o.SessionsErr.Error())
+	}
+	for _, id := range slices.Sorted(maps.Keys(o.Elsewhere)) {
+		problems = append(problems, fmt.Sprintf("%s may run in another container; if not, delete %s to resume it", text.Clean(id), o.Elsewhere[id]))
+	}
+	if len(problems) > 0 {
+		p.result("sessions", warn(summary+"\n"+strings.Join(problems, "\n")))
 	} else {
 		p.result("sessions", pass(summary))
 	}

@@ -15,11 +15,17 @@ import (
 // ErrCancelled means the user left the prompt without choosing.
 var ErrCancelled = errors.New("cancelled")
 
-// Choose asks which account to use for the project in dir, and whether to
-// remember it.
-func Choose(ctx context.Context, in io.Reader, out io.Writer, accounts account.List, dir string) (a account.Account, remember bool, err error) {
+// Choice is the answer of the user.
+type Choice struct {
+	Account  account.Account
+	Remember bool
+}
+
+// Choose asks which account to use in dir and, with offerToRemember, whether to
+// use it there from now on.
+func Choose(ctx context.Context, in io.Reader, out io.Writer, accounts account.List, dir string, offerToRemember bool) (c Choice, err error) {
 	lines := readLines(in)
-	fmt.Fprintf(out, "Which account for %q?\n", dir)
+	fmt.Fprintf(out, "Which account for %q? (C-c cancels)\n", dir)
 	for _, a := range accounts {
 		fmt.Fprintf(out, "  %d  %s\n", a.Number, a.Email)
 	}
@@ -27,26 +33,30 @@ func Choose(ctx context.Context, in io.Reader, out io.Writer, accounts account.L
 		fmt.Fprint(out, "Account number: ")
 		answer, err := next(ctx, lines)
 		if err != nil {
-			return a, false, err
+			return Choice{}, err
 		}
 		n, err := strconv.Atoi(answer)
 		found := false
 		for _, candidate := range accounts {
 			if err == nil && candidate.Number == n {
-				a, found = candidate, true
+				c.Account, found = candidate, true
 			}
 		}
 		if found {
 			break
 		}
 	}
+	if !offerToRemember {
+		return c, nil
+	}
 	fmt.Fprint(out, "Always use it here? [Y/n] ")
 	answer, err := next(ctx, lines)
 	if err != nil {
-		return a, false, err
+		return Choice{}, err
 	}
 	answer = strings.ToLower(answer)
-	return a, answer == "" || answer == "y" || answer == "yes", nil
+	c.Remember = answer == "" || answer == "y" || answer == "yes"
+	return c, nil
 }
 
 // readLines reads in the background, so that an interrupt ends the prompt.

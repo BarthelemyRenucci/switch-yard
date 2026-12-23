@@ -17,8 +17,8 @@ import (
 const (
 	cardLines    = 4
 	cardHeight   = cardLines + 1 // with the blank line below
-	narrowBelow  = 60            // columns; below, only the selected column is shown
-	help         = "RET open  C-n/C-p/C-f/C-b move  C-s search  C-g close"
+	columnWidth  = 22            // at least; with less room, some columns are hidden
+	help         = "RET open  a archive  C-s search  C-n/C-p/C-f/C-b move  C-g close"
 	emptyMessage = "No live session. Run sy in a project to start one."
 )
 
@@ -40,12 +40,7 @@ func (m Model) render() string {
 	if !m.loaded || m.width < 4 || m.height < 3 {
 		return ""
 	}
-	shown := make([]int, 0, len(board.Columns))
-	for i := range board.Columns {
-		if m.width >= narrowBelow || i == m.column {
-			shown = append(shown, i)
-		}
-	}
+	shown := m.shown()
 	bodyHeight := m.height - 2 // header and footer
 	width := m.width / len(shown)
 	columns := make([][]string, len(shown))
@@ -53,7 +48,7 @@ func (m Model) render() string {
 		columns[i] = m.renderColumn(column, width-1, bodyHeight)
 	}
 
-	lines := []string{m.header(width)}
+	lines := []string{m.header(shown, width)}
 	for y := range bodyHeight {
 		var line strings.Builder
 		for _, column := range columns {
@@ -61,29 +56,71 @@ func (m Model) render() string {
 		}
 		lines = append(lines, line.String())
 	}
-	if len(m.snapshot.Cards) == 0 {
+	if len(m.live.Cards)+len(m.past.Cards) == 0 {
 		lines[1] = fit(emptyMessage, m.width)
 	}
 	return strings.Join(append(lines, m.footer()), "\n")
 }
 
-// header names the columns, above each one when all are shown.
-func (m Model) header(width int) string {
+// shown returns the columns that fit on the screen, around the selected one. The
+// archive stays closed until the selection enters it or a search is on.
+func (m Model) shown() []int {
+	count := len(board.Columns)
+	if m.column != count-1 && m.filter == "" {
+		count--
+	}
+	fit := min(count, max(1, m.width/columnWidth))
+	first := max(0, m.column-fit+1)
+	shown := make([]int, fit)
+	for i := range shown {
+		shown[i] = first + i
+	}
+	return shown
+}
+
+// header names the shown columns, each above its cards, then the hidden ones.
+func (m Model) header(shown []int, width int) string {
+	title := func(i int, name string) string {
+		column, more := board.Columns[i], ""
+		if m.past.More[column] {
+			more = "+"
+		}
+		return fmt.Sprintf("%s %d%s", name, len(m.cards(column)), more)
+	}
+	last := shown[len(shown)-1]
 	var b strings.Builder
-	for i, column := range board.Columns {
-		style := dim
+	for _, i := range shown {
+		style, name := dim, title(i, strings.ToUpper(board.Columns[i].String()))
 		if i == m.column {
 			style = strong
 		}
-		title := fmt.Sprintf("%s %d", strings.ToUpper(column.String()), len(m.cards(column)))
-		if m.width < narrowBelow {
-			title += "  "
-		} else {
-			title = fit(title, width)
+		if i != last {
+			name = fit(name, width)
 		}
-		b.WriteString(style.Render(title))
+		b.WriteString(style.Render(name))
 	}
-	return ansi.Truncate(b.String(), m.width, "")
+	hidden := func(short bool) string {
+		var b strings.Builder
+		add := func(arrow string, i int) {
+			name := strings.ToUpper(board.Columns[i].String())
+			if short {
+				name = name[:min(len(name), 4)]
+			}
+			b.WriteString("  " + arrow + " " + title(i, name))
+		}
+		for i := shown[0] - 1; i >= 0; i-- { // the closest first
+			add("‹", i)
+		}
+		for i := last + 1; i < len(board.Columns); i++ {
+			add("›", i)
+		}
+		return b.String()
+	}
+	rest := hidden(false)
+	if lipgloss.Width(b.String()+rest) > m.width {
+		rest = hidden(true) // the numbers matter more than the names
+	}
+	return ansi.Truncate(b.String()+dim.Render(rest), m.width, "…")
 }
 
 func (m Model) footer() string {
@@ -92,8 +129,10 @@ func (m Model) footer() string {
 		return alert.Render(ansi.Truncate(text.Clean(m.message), m.width, "…"))
 	case m.filtering:
 		return ansi.Truncate("Search: "+text.Clean(m.filter)+"█", m.width, "…")
-	case m.snapshot.Err != nil:
+	case m.live.Err != nil:
 		return alert.Render(ansi.Truncate("Some sessions could not be read. Run sy doctor.", m.width, "…"))
+	case m.past.Err != nil:
+		return alert.Render(ansi.Truncate("Past sessions: "+text.Clean(m.past.Err.Error()), m.width, "…"))
 	}
 	return dim.Render(ansi.Truncate(help, m.width, "…"))
 }
@@ -136,7 +175,7 @@ func (m Model) renderColumn(index, width, height int) []string {
 func (m Model) renderCard(c board.Card, width int) []string {
 	style := lipgloss.NewStyle()
 	edge := "┃ "
-	if c.PID == m.selected {
+	if c.Key() == m.selected {
 		style = style.Background(lipgloss.ANSIColor(237))
 		edge = "█ "
 	}
@@ -149,7 +188,7 @@ func (m Model) renderCard(c board.Card, width int) []string {
 	if title == "" {
 		title = "untitled"
 	}
-	if c.PID == m.current {
+	if c.Key() == m.current {
 		title = "(here) " + title
 	}
 
@@ -174,16 +213,20 @@ func (m Model) renderCard(c board.Card, width int) []string {
 	return rows
 }
 
+// state starts with what matters most, as a narrow column hides the end.
 func state(c board.Card, now time.Time) string {
 	var parts []string
+	if c.Detail != "" {
+		parts = append(parts, c.Detail)
+	}
 	if !c.Since.IsZero() {
 		parts = append(parts, age(now.Sub(c.Since)))
 	}
 	if c.External {
 		parts = append(parts, "external")
 	}
-	if c.Detail != "" {
-		parts = append(parts, c.Detail)
+	for _, n := range c.PRs {
+		parts = append(parts, fmt.Sprintf("#%d", n))
 	}
 	return strings.Join(parts, " · ")
 }

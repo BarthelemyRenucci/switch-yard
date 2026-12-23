@@ -33,6 +33,7 @@ type options struct {
 	env           []string
 	account       string // empty to use the mapped account, or ask
 	claudeArgs    []string
+	resumes       string // ID of the session to continue, if any
 	width, height int
 }
 
@@ -40,21 +41,35 @@ func (s starter) warn(err error) { fmt.Fprintln(s.stderr, "sy: warning:", err) }
 
 // here starts a session in the current directory and attaches this terminal.
 func (s starter) here(ctx context.Context, accountName string, claudeArgs []string) error {
-	// Check first: a session no terminal can attach to would be left behind.
-	width, height, err := term.GetSize(int(os.Stdout.Fd()))
-	if err != nil || !term.IsTerminal(int(os.Stdin.Fd())) {
-		return errors.New("starting a session needs a terminal")
+	width, height, err := terminalSize()
+	if err != nil {
+		return err
 	}
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
 	}
-	bin, err := exec.LookPath("tmux")
+	env := launch.CleanEnv(os.Environ())
+	server, id, err := s.start(ctx, options{dir: dir, env: env, account: accountName, claudeArgs: claudeArgs, width: width, height: height})
 	if err != nil {
 		return err
 	}
-	env := launch.CleanEnv(os.Environ())
-	server, id, err := s.start(ctx, options{dir, env, accountName, claudeArgs, width, height})
+	return attach(ctx, server, id, tmux.Args("attach-session", "-t", id))
+}
+
+// terminalSize also makes sure that there is a terminal: a session that none
+// can attach to would be left behind.
+func terminalSize() (width, height int, err error) {
+	width, height, err = term.GetSize(int(os.Stdout.Fd()))
+	if err != nil || !term.IsTerminal(int(os.Stdin.Fd())) {
+		return 0, 0, errors.New("starting a session needs a terminal")
+	}
+	return width, height, nil
+}
+
+// attach replaces this process with a tmux client. It returns only on failure.
+func attach(ctx context.Context, server tmux.Server, id string, args []string) error {
+	bin, err := exec.LookPath("tmux")
 	if err != nil {
 		return err
 	}
@@ -62,8 +77,7 @@ func (s starter) here(ctx context.Context, accountName string, claudeArgs []stri
 	if !server.Exists(context.WithoutCancel(ctx), id) {
 		return errors.New("the session ended at once; run claude without sy to see its output")
 	}
-	argv := append([]string{"tmux"}, tmux.Args("attach-session", "-t", id)...)
-	return fmt.Errorf("attach to the session: %w", syscall.Exec(bin, argv, env))
+	return fmt.Errorf("attach to the session: %w", syscall.Exec(bin, append([]string{"tmux"}, args...), server.Env))
 }
 
 // beside starts a session in the directory of the session whose process is pid,
@@ -98,7 +112,7 @@ func (s starter) start(ctx context.Context, o options) (server tmux.Server, id s
 		return server, "", err
 	}
 	id, err = server.NewSession(ctx, tmux.Session{
-		Argv: []string{server.Self, "_pane", path}, Width: o.width, Height: o.height, Account: o.account, Dir: o.dir})
+		Argv: []string{server.Self, "_pane", path}, Width: o.width, Height: o.height, Account: o.account, Dir: o.dir, Resumes: o.resumes})
 	if id == "" { // no pane will read the request
 		os.Remove(path)
 		return server, "", err
@@ -130,12 +144,12 @@ func (s starter) pickAccount(ctx context.Context, dir string) (string, error) {
 		return strconv.Itoa(mapped.Number), nil
 	}
 	project := repo.Root(dir)
-	chosen, remember, err := launch.Choose(ctx, os.Stdin, s.stdout, accounts, project)
+	chosen, err := launch.Choose(ctx, os.Stdin, s.stdout, accounts, project, true)
 	if err != nil {
 		return "", err
 	}
-	number := strconv.Itoa(chosen.Number)
-	if remember {
+	number := strconv.Itoa(chosen.Account.Number)
+	if chosen.Remember {
 		if _, err := command.Output(ctx, "cswap", "map", number, project); err != nil {
 			s.warn(fmt.Errorf("the account is not remembered: %w", err))
 		}

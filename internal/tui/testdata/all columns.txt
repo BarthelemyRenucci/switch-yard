@@ -1,0 +1,12 @@
+RUNNING 1                   NEEDS YOU 2                 IDLE 6                      DONE 2                      ARCHIVED 1
+┃ (here) Fix login          ┃ Refactor the 日本語 pars… ┃ Idle 0                    ┃ title done                █ title shelved             
+┃ ● app                     ┃ ● a-re…rktree  feature/a… ┃ ● app  main               ┃ ● app                     █ ● app                     
+┃ 1 a@example.com           ┃ 2 someone.with.a.long.na… ┃ 1 a@example.com           ┃ account ?                 █ account ?                 
+┃ 3m                        ┃ permission prompt · 3m    ┃ now                       ┃ 2d · #42                  █ 2d · #42                  
+                                                                                                                                            
+                            ┃ untitled                  ┃ Idle 1                    ┃ title gone                                            
+                            ┃ ● app                     ┃ ● app  main               ┃ ● app                                                 
+                            ┃ account ?                 ┃ 1 a@example.com           ┃ account ?                                             
+                            ┃ 2d · external             ┃ 1h                        ┃ directory is gone · 2d ·…                             
+                                                          ↓ 4 more                                                                          
+RET open  a archive  C-s search  C-n/C-p/C-f/C-b move  C-g close

@@ -1,8 +1,8 @@
-RUNNING 1                 NEEDS YOU 2               IDLE 6                    
+RUNNING 1                 NEEDS YOU 2               IDLE 6  › DONE 0  › ARCH 0
 ┃ (here) Fix login        █ Refactor the 日本語 pa… ┃ Idle 0                  
 ┃ ● app                   █ ● a-re…ktree  feature/… ┃ ● app  main             
 ┃ 1 a@example.com         █ 2 someone.with.a.long.… ┃ 1 a@example.com         
-┃ 3m                      █ 3m · permission prompt  ┃ now                     
+┃ 3m                      █ permission prompt · 3m  ┃ now                     
                                                                               
                           ┃ untitled                ┃ Idle 1                  
                           ┃ ● app                   ┃ ● app  main             
@@ -21,4 +21,4 @@ RUNNING 1                 NEEDS YOU 2               IDLE 6
                                                       ↓ 2 more                
                                                                               
                                                                               
-RET open  C-n/C-p/C-f/C-b move  C-s search  C-g close
+RET open  a archive  C-s search  C-n/C-p/C-f/C-b move  C-g close

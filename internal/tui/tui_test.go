@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,13 +41,36 @@ type driver struct {
 	t      *testing.T
 	m      Model
 	joined []int
+	opened []string // IDs of ended sessions
 	quit   bool
+
+	past     []board.Card
+	searched []string
+	archived []string
+	failure  error // of Archive
 }
 
 func newDriver(t *testing.T, current int, cards ...board.Card) *driver {
 	d := &driver{t: t}
-	d.m = New(nil, func(c board.Card) tea.Cmd {
-		return func() tea.Msg { d.joined = append(d.joined, c.PID); return Joined{Quit: true} }
+	d.m = New(Actions{
+		Past: func(words string, _ []string) board.Past {
+			d.searched = append(d.searched, words)
+			return board.Past{Cards: d.past}
+		},
+		Open: func(c board.Card) tea.Cmd {
+			return func() tea.Msg {
+				if c.Ended() {
+					d.opened = append(d.opened, c.ID)
+				} else {
+					d.joined = append(d.joined, c.PID)
+				}
+				return Joined{Quit: true}
+			}
+		},
+		Archive: func(id string, archived bool) error {
+			d.archived = append(d.archived, fmt.Sprint(id, " ", archived))
+			return d.failure
+		},
 	}, current)
 	d.m.now = func() time.Time { return start }
 	d.send(tea.WindowSizeMsg{Width: 100, Height: 24})
@@ -60,7 +84,22 @@ func (d *driver) send(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-func (d *driver) show(cards ...board.Card) { d.send(loadedMsg(board.Snapshot{Cards: cards})) }
+func (d *driver) show(cards ...board.Card) {
+	running := map[string]bool{}
+	for _, c := range cards {
+		running[c.ID] = true
+	}
+	d.send(liveMsg(board.Snapshot{Cards: cards, Running: running}))
+}
+
+func (d *driver) showPast(cards ...board.Card) {
+	d.past = cards
+	d.send(pastMsg{Past: board.Past{Cards: cards}, epoch: d.m.epoch})
+}
+
+func ended(id string, archived bool) board.Card {
+	return board.Card{ID: id, Column: session.EndedColumn(archived), Title: "title " + id, Repo: "app", Since: start.Add(-48 * time.Hour), PRs: []int{42}}
+}
 
 func (d *driver) press(keys ...string) *driver {
 	special := map[string]tea.Key{
@@ -78,22 +117,28 @@ func (d *driver) press(keys ...string) *driver {
 		if cmd == nil {
 			continue
 		}
-		msg := cmd()
-		if _, ok := msg.(Joined); ok {
-			if cmd = d.send(msg); cmd == nil {
-				continue
-			}
-			msg = cmd()
+		for cmd != nil && !d.quit {
+			msg := cmd()
+			_, d.quit = msg.(tea.QuitMsg)
+			cmd = d.send(msg)
 		}
-		_, d.quit = msg.(tea.QuitMsg)
 	}
 	return d
 }
 
 func (d *driver) selects(pid int) {
 	d.t.Helper()
-	if d.m.selected != pid {
-		d.t.Errorf("selected %d, want %d", d.m.selected, pid)
+	want := ""
+	if pid != 0 {
+		want = board.LiveKey(pid)
+	}
+	d.selectsKey(want)
+}
+
+func (d *driver) selectsKey(want string) {
+	d.t.Helper()
+	if d.m.selected != want {
+		d.t.Errorf("selected %q, want %q", d.m.selected, want)
 	}
 }
 
@@ -186,7 +231,7 @@ func TestReadErrorIsMentioned(t *testing.T) {
 	if strings.Contains(d.m.render(), "sy doctor") {
 		t.Error("no error to mention")
 	}
-	d.send(loadedMsg(board.Snapshot{Cards: d.m.snapshot.Cards, Err: errors.New("x")}))
+	d.send(liveMsg(board.Snapshot{Cards: d.m.live.Cards, Err: errors.New("x")}))
 	if s := d.m.render(); !strings.Contains(s, "sy doctor") || !strings.Contains(s, "kept") {
 		t.Errorf("got\n%s", s)
 	}
@@ -234,7 +279,7 @@ func TestScrollMovesNoMoreThanNeeded(t *testing.T) {
 		first int
 	}{{"C-n", 0}, {"C-n", 0}, {"C-n", 0}, {"C-n", 1}, {"C-n", 2}, {"C-p", 2}, {"C-p", 2}, {"C-p", 2}, {"C-p", 1}} {
 		if d.press(step.key); d.m.first[2] != step.first {
-			t.Fatalf("after %s on card %d: first is %d, want %d", step.key, d.m.selected, d.m.first[2], step.first)
+			t.Fatalf("after %s on card %s: first is %d, want %d", step.key, d.m.selected, d.m.first[2], step.first)
 		}
 	}
 	d.show(cards[:3]...)
@@ -324,19 +369,229 @@ func TestFilter(t *testing.T) {
 }
 
 func TestRefreshGoesOn(t *testing.T) {
-	loads := 0
-	m := New(func() board.Snapshot { loads++; return board.Snapshot{} }, nil, 0)
-	msg := m.Init()()
-	next, cmd := m.Update(msg)
-	if loads != 1 || cmd == nil {
-		t.Fatalf("%d loads, next command set: %v", loads, cmd != nil)
+	live, past := 0, 0
+	m := New(Actions{
+		Live: func() board.Snapshot {
+			live++
+			return board.Snapshot{Cards: []board.Card{{ID: "x", PID: 1}}, Running: map[string]bool{"x": true}}
+		},
+		Past: func(_ string, ids []string) board.Past {
+			if past++; past > 1 && !slices.Equal(ids, []string{"x"}) {
+				t.Errorf("asked for the pull requests of %q", ids)
+			}
+			return board.Past{}
+		},
+	}, 0)
+	batch, ok := m.Init()().(tea.BatchMsg)
+	if !ok || len(batch) != 2 {
+		t.Fatal("both kinds of sessions must load apart")
 	}
-	if _, ok := cmd().(tickMsg); !ok {
-		t.Fatal("a load must be followed by a tick")
+	for _, load := range batch {
+		next, cmd := m.Update(load())
+		m = next.(Model)
+		if cmd == nil {
+			t.Fatal("a load must be followed by a tick")
+		}
+		next, cmd = m.Update(cmd())
+		m = next.(Model)
+		cmd()
 	}
-	_, cmd = next.Update(tickMsg{})
-	if cmd(); loads != 2 {
-		t.Errorf("%d loads after the tick", loads)
+	if live != 2 || past != 2 {
+		t.Errorf("%d and %d loads, want 2 of each", live, past)
+	}
+}
+
+func TestEndedSessions(t *testing.T) {
+	d := newDriver(t, 0, card(1, idle, "live"))
+	d.send(tea.WindowSizeMsg{Width: 140, Height: 24})
+	d.showPast(ended("a", false), ended("b", false), ended("c", false), ended("z", true))
+	d.selects(1)
+	screen := ansi.Strip(d.m.render())
+	if !strings.Contains(screen, "2d · #42") || strings.Contains(screen, "title z") {
+		t.Errorf("the archive must stay closed:\n%s", screen)
+	}
+	d.press("C-f").selectsKey("a")
+	d.press("C-f").selectsKey("z")
+	if screen = ansi.Strip(d.m.render()); !strings.Contains(screen, "title z") {
+		t.Errorf("the archive must open:\n%s", screen)
+	}
+	d.press("C-b", "C-n", "enter")
+	if !slices.Equal(d.opened, []string{"b"}) || !d.quit {
+		t.Errorf("opened %q", d.opened)
+	}
+}
+
+// A session that is resumed, or runs somewhere, is not shown twice.
+func TestRunningSessionIsNotEnded(t *testing.T) {
+	again := card(1, idle, "live")
+	again.ID = "a"
+	d := newDriver(t, 0, again)
+	d.showPast(ended("a", false), ended("b", false))
+	if got := d.m.cards(session.ColumnDone); len(got) != 1 || got[0].ID != "b" {
+		t.Errorf("got %+v", got)
+	}
+	// When it ends, the past is read again at once.
+	d.searched = nil
+	next, cmd := d.m.Update(liveMsg(board.Snapshot{Running: map[string]bool{}}))
+	d.m = next.(Model)
+	batch, ok := cmd().(tea.BatchMsg)
+	if !ok || len(batch) != 2 {
+		t.Fatal("want a tick and a reading of the past")
+	}
+	if batch[1](); len(d.searched) != 1 {
+		t.Error("the past was not read")
+	}
+}
+
+func TestArchive(t *testing.T) {
+	d := newDriver(t, 0, card(1, idle, "live"))
+	d.past = []board.Card{ended("a", false), ended("b", false), ended("c", false), ended("z", true)}
+	d.showPast(d.past...)
+	if d.press("a"); len(d.archived) > 0 || !strings.Contains(d.m.render(), "C-x k") {
+		t.Errorf("a live session cannot be archived: %q", d.archived)
+	}
+	d.press("C-f", "C-n")
+	d.past = []board.Card{ended("a", false), ended("c", false), ended("b", true), ended("z", true)}
+	d.press("a").selectsKey("c") // the next one, to archive several in a row
+	d.failure = errors.New("disk is full")
+	if d.press("a").selectsKey("c"); !strings.Contains(d.m.render(), "disk is full") {
+		t.Error("the failure is not shown")
+	}
+	d.failure = nil
+	d.past = []board.Card{ended("a", false), ended("c", false), ended("b", false), ended("z", true)}
+	d.press("C-f", "C-p").selectsKey("b")
+	d.press("a").selectsKey("z")
+	if want := []string{"b true", "c true", "b false"}; !slices.Equal(d.archived, want) {
+		t.Errorf("got %q, want %q", d.archived, want)
+	}
+	// While searching, it is a letter.
+	if d.press("C-s", "a"); len(d.archived) != 3 || d.m.filter != "a" {
+		t.Errorf("archived %q, filter %q", d.archived, d.m.filter)
+	}
+}
+
+func TestSearchAsksTheIndex(t *testing.T) {
+	d := newDriver(t, 0, card(1, idle, "live"))
+	d.showPast(ended("a", false))
+	d.past = []board.Card{ended("found", true)}
+	d.searched = nil
+	d.press("C-s", "x", " ", "y", "backspace")
+	if want := []string{"x", "x", "x y", "x"}; !slices.Equal(d.searched, want) {
+		t.Errorf("asked %q, want %q", d.searched, want)
+	}
+	d.selectsKey("found")
+	if screen := ansi.Strip(d.m.render()); !strings.Contains(screen, "title found") {
+		t.Errorf("a search opens the archive:\n%s", screen)
+	}
+	// A late answer to an earlier search is ignored.
+	d.send(pastMsg{Past: board.Past{Cards: []board.Card{ended("late", false)}}, epoch: d.m.epoch - 1})
+	d.selectsKey("found")
+}
+
+// Until the index answers, the ended sessions are those of the previous search.
+func TestNothingOldOpensWhileSearching(t *testing.T) {
+	d := newDriver(t, 0)
+	d.showPast(ended("old", false))
+	d.send(tea.KeyPressMsg(tea.Key{Code: 's', Mod: tea.ModCtrl}))
+	d.send(tea.KeyPressMsg(tea.Key{Code: 'x', Text: "x"})) // the answer is on its way
+	if d.press("enter"); len(d.opened) > 0 || !strings.Contains(d.m.render(), "still searching") {
+		t.Errorf("opened %q", d.opened)
+	}
+	d.showPast(ended("new", false))
+	if d.press("enter"); !slices.Equal(d.opened, []string{"new"}) {
+		t.Errorf("opened %q", d.opened)
+	}
+}
+
+// The index knows the prompts of a live session too, unlike its card.
+func TestSearchFindsLiveSessionsThroughTheIndex(t *testing.T) {
+	found, other := card(1, idle, "live"), card(2, idle, "other")
+	found.ID, other.ID = "a", "b"
+	d := newDriver(t, 0, found, other)
+	d.past = []board.Card{ended("a", false)}
+	d.press("C-s", "z")
+	if got := d.m.cards(idle); len(got) != 1 || got[0].ID != "a" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestSelectionFollowsTheSessionAcrossItsEnd(t *testing.T) {
+	a, b := card(1, idle, "a"), card(2, idle, "b")
+	a.ID, b.ID = "a", "b"
+	d := newDriver(t, 1, a, b)
+	d.selects(1)
+	d.show(b) // it has ended, and the index has not told yet
+	d.selects(2)
+	d.showPast(ended("a", false))
+	d.selectsKey("a")
+	again := card(3, running, "a")
+	again.ID = "a"
+	d.show(b, again) // resumed
+	d.selects(3)
+	// Much later, the user would not expect the selection to move.
+	d.showPast()
+	d.show(b)
+	d.m.now = func() time.Time { return start.Add(2 * comeback) }
+	d.show(b, again)
+	d.selects(2)
+	d.press("C-b").selects(3)
+	// A key means that the user goes on from the card that took its place.
+	d.showPast()
+	d.show(b)
+	d.press("C-n")
+	d.showPast(ended("a", false))
+	d.selects(2)
+}
+
+// A refresh that began before the session was archived must not undo it.
+func TestOldRefreshDoesNotUndoArchiving(t *testing.T) {
+	d := newDriver(t, 0, card(1, idle, "live"))
+	d.showPast(ended("a", false), ended("b", false))
+	before := d.m.epoch
+	d.press("C-f")
+	d.past = []board.Card{ended("a", true), ended("b", false)}
+	d.searched = nil
+	if d.press("a"); len(d.searched) != 1 {
+		t.Errorf("the past was read %d times, want once", len(d.searched))
+	}
+	d.send(pastMsg{Past: board.Past{Cards: []board.Card{ended("a", false), ended("b", false)}}, epoch: before})
+	if got := d.m.cards(session.ColumnArchived); len(got) != 1 {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestFirstSelectionIsLive(t *testing.T) {
+	d := newDriver(t, 0)
+	d.m = New(d.m.do, 0)
+	d.send(tea.WindowSizeMsg{Width: 140, Height: 24})
+	d.showPast(ended("a", false))
+	d.show(card(1, idle, "live"))
+	d.selects(1)
+}
+
+func TestLeftoverOfAContainerIsShown(t *testing.T) {
+	d := newDriver(t, 0)
+	d.send(liveMsg(board.Snapshot{Elsewhere: map[string]string{"a": "/file"}}))
+	d.showPast(ended("a", false))
+	if screen := ansi.Strip(d.m.render()); !strings.Contains(screen, "maybe in a container") {
+		t.Errorf("got\n%s", screen)
+	}
+}
+
+func TestHeaderKeepsTheNumbers(t *testing.T) {
+	d := newDriver(t, 0, card(1, idle, "live"))
+	d.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+	d.send(pastMsg{Past: board.Past{Cards: []board.Card{ended("a", true)}, More: map[session.Column]bool{session.ColumnArchived: true}}})
+	if head, _, _ := strings.Cut(ansi.Strip(d.m.render()), "\n"); !strings.Contains(head, "› ARCH 1+") {
+		t.Errorf("got %q", head)
+	}
+}
+
+func TestPastErrorIsShown(t *testing.T) {
+	d := newDriver(t, 0, card(1, idle, "live"))
+	d.send(pastMsg{Past: board.Past{Err: errors.New("disk\x1b is full")}})
+	if screen := ansi.Strip(d.m.render()); !strings.Contains(screen, "Past sessions: disk  is full") {
+		t.Errorf("got\n%s", screen)
 	}
 }
 
@@ -355,25 +610,37 @@ func screenCards() []board.Card {
 	return cards
 }
 
+func pastCards() []board.Card {
+	gone := ended("gone", false)
+	gone.Detail = "directory is gone"
+	return []board.Card{ended("done", false), gone, ended("shelved", true)}
+}
+
 func TestScreens(t *testing.T) {
 	tests := []struct {
 		name          string
 		width, height int
 		cards         []board.Card
 		keys          []string
+		past          []board.Card
 	}{
-		{"wide", 120, 30, screenCards(), nil},
-		{"80x24", 80, 24, screenCards(), nil},
-		{"scrolled", 80, 24, screenCards(), []string{"C-f", "C-n", "C-n", "C-n", "C-n", "C-n"}},
-		{"scrolled back", 80, 24, screenCards(), []string{"C-f", "C-n", "C-n", "C-n", "C-n", "C-p", "C-p"}},
-		{"narrow", 40, 15, screenCards(), nil},
-		{"search", 80, 12, screenCards(), []string{"C-s", "l", "o", "g"}},
-		{"empty", 80, 6, nil, nil},
+		{"wide", 120, 30, screenCards(), nil, nil},
+		{"80x24", 80, 24, screenCards(), nil, nil},
+		{"scrolled", 80, 24, screenCards(), []string{"C-f", "C-n", "C-n", "C-n", "C-n", "C-n"}, nil},
+		{"scrolled back", 80, 24, screenCards(), []string{"C-f", "C-n", "C-n", "C-n", "C-n", "C-p", "C-p"}, nil},
+		{"narrow", 40, 15, screenCards(), nil, nil},
+		{"search", 80, 12, screenCards(), []string{"C-s", "l", "o", "g"}, nil},
+		{"empty", 80, 6, nil, nil, nil},
+		{"search in the archive", 140, 12, screenCards(), []string{"C-s", "l", "o", "g"}, pastCards()},
+		{"all columns", 140, 12, screenCards(), []string{"C-f", "C-f", "C-f", "C-f"}, pastCards()},
+		{"done", 80, 12, screenCards(), []string{"C-f", "C-f", "C-f"}, pastCards()},
+		{"past only", 80, 8, nil, nil, pastCards()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			d := newDriver(t, 1, tt.cards...)
 			d.send(tea.WindowSizeMsg{Width: tt.width, Height: tt.height})
+			d.showPast(tt.past...)
 			d.press(tt.keys...)
 			got := ansi.Strip(d.m.render())
 			path := filepath.Join("testdata", tt.name+".txt")
@@ -399,6 +666,7 @@ func TestEverySizeFits(t *testing.T) {
 		for height := range 32 {
 			d := newDriver(t, 1, screenCards()...)
 			d.send(tea.WindowSizeMsg{Width: width, Height: height})
+			d.showPast(pastCards()...)
 			d.press("C-f", "C-n", "C-n", "C-n")
 			screen := d.m.render()
 			if screen == "" {

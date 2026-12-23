@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -29,10 +30,11 @@ if [ "$2" = 9 ]; then echo 'no such account' >&2; exit 3; fi
 printf '%s\n' "$@" > "$HOME/log/args.$$"
 if [ -e "$HOME/asks-first" ]; then pwd > "$HOME/log/pwd.$$"; exec cat; fi
 env > "$HOME/log/env.$$"
+id=s$$; [ "$4" = --resume ] && id=$5
 start=$(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)
 mkdir -p "$HOME/.claude/sessions"
-printf '{"pid":%s,"procStart":"%s","sessionId":"s","cwd":"%s","name":"title #(touch %s/log/pwned)","status":"waiting"}' \
-  $$ "$start" "$HOME/repo" "$HOME" > "$HOME/.claude/sessions/$$.json"
+printf '{"pid":%s,"procStart":"%s","sessionId":"%s","cwd":"%s","name":"title #(touch %s/log/pwned)","status":"waiting"}' \
+  $$ "$start" "$id" "$HOME/repo" "$HOME" > "$HOME/.claude/sessions/$$.json"
 pwd > "$HOME/log/pwd.$$"
 stty raw -echo
 exec cat -v
@@ -92,7 +94,12 @@ func (w *world) write(name, content string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		w.t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
+	// A program that a parallel test starts meanwhile would briefly inherit the
+	// open file, and running a script that is open for writing fails.
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(path, []byte(content), 0o700)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		w.t.Fatal(err)
 	}
 }
@@ -168,6 +175,9 @@ func (w *world) logs(kind string) []string {
 func (w *world) started(n int) {
 	w.t.Helper()
 	w.eventually(fmt.Sprintf("%d sessions started", n), func() bool { return len(w.logs("pwd.")) == n })
+	// Under load, the keys of a test arrive less than a millisecond apart. tmux
+	// would take them for a paste, and ignore the bindings.
+	_, _ = w.try("tmux", "-L", "switch-yard", "set-option", "-g", "assume-paste-time", "0") // it may have ended
 }
 
 func (w *world) noTemporaryFiles() {
@@ -523,9 +533,6 @@ func TestKeysReachClaude(t *testing.T) {
 	term := w.terminal(w.home, nil, "-a", "1")
 	w.started(1)
 	w.eventually("attached", func() bool { return len(w.shown()) == 1 })
-	// Under load, these keys arrive less than a millisecond apart. tmux would take
-	// them for a paste, and ignore the bindings.
-	w.inner("set-option", "-g", "assume-paste-time", "0")
 	send := func(keys ...string) {
 		t.Helper()
 		w.outer(append([]string{"send-keys", "-t", term}, keys...)...)
@@ -584,7 +591,7 @@ func TestBoardPopup(t *testing.T) {
 		})
 	}
 	openBoard()
-	if s := w.screen(first); !strings.Contains(s, "(here) title #(touch") || strings.Contains(w.screen(second), "NEEDS YOU") {
+	if s := w.screen(first); !strings.Contains(s, "(here) title #(") || strings.Contains(w.screen(second), "NEEDS YOU") {
 		t.Errorf("got\n%s", s)
 	}
 	w.outer("send-keys", "-t", first, "C-g")
@@ -689,7 +696,8 @@ func TestBoardReturnsWhenItsSessionEnds(t *testing.T) {
 		w.outer("send-keys", "-t", board, "C-x", "b")
 		w.eventually("popup", func() bool { return strings.Contains(w.screen(board), "(here)") })
 		w.outer("send-keys", "-t", board, "C-p", "Enter")
-		w.eventually("popup closed", func() bool { return !strings.Contains(w.screen(board), "(here)") })
+		// Its border stays until sy has exited, and it takes the keys until then.
+		w.eventually("popup closed", func() bool { return !strings.Contains(w.screen(board), "┌") })
 		time.Sleep(200 * time.Millisecond)
 		if !shows(id)() {
 			t.Fatal("choosing the current session left it")
