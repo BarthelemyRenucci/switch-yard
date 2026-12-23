@@ -384,7 +384,7 @@ func (m *Model) scroll() {
 	m.first = slices.Clone(m.first) // a Model is a value: leave older copies alone
 	for i, column := range board.Columns {
 		cards := len(m.cards(column))
-		room := room(cards, m.height-2)
+		room := room(cards, m.bodyHeight())
 		if i == m.column {
 			m.first[i] = min(max(m.first[i], m.row-room+1), m.row)
 		}

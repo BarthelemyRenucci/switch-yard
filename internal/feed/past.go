@@ -61,7 +61,7 @@ func Past(ctx context.Context, files layout.Layout, words string, live []string)
 
 func endedCard(v store.Session, accounts account.List) board.Card {
 	c := board.Card{ID: v.ID, Column: session.EndedColumn(v.Archived), Title: text.Clean(v.Facts.Title()),
-		Repo: text.Clean(v.Repo), Branch: text.Clean(v.Facts.Branch), Since: v.Facts.Active, Started: v.Facts.Started, PRs: numbers(v.Facts.PRs)}
+		Repo: text.Clean(v.Repo), Branch: text.Clean(v.Facts.Branch), Since: v.Facts.Active, Started: v.Facts.Started, PRs: numbers(v.Facts.PRs), Summary: text.Clean(v.Summary)}
 	if a, ok := accounts.Find(v.Facts.Owner); ok {
 		c.Account = &a
 	}

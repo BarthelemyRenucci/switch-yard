@@ -38,6 +38,9 @@ func (l Layout) Index() string { return filepath.Join(l.data, "switch-yard", "in
 // the index, whose directory exists by then.
 func (l Layout) ResumeLock() string { return filepath.Join(l.data, "switch-yard", "resume.lock") }
 
+// SummaryLock prevents two sy from summarizing the same sessions.
+func (l Layout) SummaryLock() string { return filepath.Join(l.data, "switch-yard", "summary.lock") }
+
 // ClaudeDir is the configuration directory of the default login.
 func (l Layout) ClaudeDir() string { return filepath.Join(l.home, ".claude") }
 

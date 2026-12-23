@@ -204,7 +204,7 @@ func TestDamagedIndex(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Repeat("not SQLite ", 100)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Open(context.Background(), path); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "archived") {
+	if _, err := Open(context.Background(), path); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "loses the archive") {
 		t.Errorf("got %v", err)
 	}
 }

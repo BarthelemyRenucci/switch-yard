@@ -89,6 +89,14 @@ func TestPast(t *testing.T) {
 	h.session("moved", 2, h.dir+"/deleted")
 	h.past("")
 	h.archive("kept")
+	s, err := store.Open(context.Background(), h.files.Index())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSummary(context.Background(), "new", time.Now(), "sum\x1b", nil); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
 
 	p := h.past("", "new", "not indexed yet")
 	if done, archived := ids(p, session.ColumnDone), ids(p, session.ColumnArchived); done != "moved new" || archived != "kept" {
@@ -100,6 +108,9 @@ func TestPast(t *testing.T) {
 	for _, c := range p.Cards {
 		if c.Title != "ask "+c.ID+" " || c.Account == nil || c.Account.Number != 2 || !slices.Equal(c.PRs, []int{7}) || !c.Ended() {
 			t.Errorf("got %+v", c)
+		}
+		if want := map[string]string{"new": "sum "}[c.ID]; c.Summary != want {
+			t.Errorf("%s: summary %q", c.ID, c.Summary)
 		}
 		if gone := c.Detail == "directory is gone"; gone != (c.ID == "moved") {
 			t.Errorf("%s: detail %q", c.ID, c.Detail)

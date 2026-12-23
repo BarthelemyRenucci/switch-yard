@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"syscall"
 	"time"
 
 	"github.com/BarthelemyRenucci/switch-yard/internal/account"
@@ -122,31 +121,6 @@ func (s starter) running(ctx context.Context, server tmux.Server, id string) (tm
 		return "", fmt.Errorf("cannot tell whether it still runs; see sy doctor: %w", live.RunningErr)
 	}
 	return "", nil
-}
-
-// lock waits for an exclusive lock on a file, which the system releases if this
-// process dies.
-func lock(ctx context.Context, path string) (unlock func(), err error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return func() { f.Close() }, nil
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
-			f.Close()
-			return nil, fmt.Errorf("lock %s: %w", path, err)
-		}
-		select {
-		case <-ctx.Done():
-			f.Close()
-			return nil, ctx.Err()
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
 }
 
 func (s starter) updatedIndex(ctx context.Context) (*store.Store, error) {

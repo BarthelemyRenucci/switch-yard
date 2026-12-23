@@ -59,6 +59,13 @@ func Choose(ctx context.Context, in io.Reader, out io.Writer, accounts account.L
 	return c, nil
 }
 
+// Confirm reads a yes or a no, which is the default.
+func Confirm(ctx context.Context, in io.Reader) (bool, error) {
+	answer, err := next(ctx, readLines(in))
+	answer = strings.ToLower(answer)
+	return answer == "y" || answer == "yes", err
+}
+
 // readLines reads in the background, so that an interrupt ends the prompt.
 func readLines(in io.Reader) <-chan string {
 	lines := make(chan string)

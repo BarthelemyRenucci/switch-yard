@@ -67,6 +67,9 @@ func find(ctx context.Context, files layout.Layout, query string, stdout, stderr
 			day = v.Facts.Active.Local().Format("2006-01-02")
 		}
 		fmt.Fprintf(stdout, "%s  %2s  %s  %s  %s\n", day, number, text.Clean(v.ID), cell(v.Repo, 20), text.Clean(v.Facts.Title()))
+		if v.Summary != "" {
+			fmt.Fprintf(stdout, "                %s\n", text.Clean(v.Summary))
+		}
 	}
 	if more {
 		fmt.Fprintf(stdout, "more than %d sessions, add words to narrow the search\n", findLimit)

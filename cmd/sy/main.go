@@ -27,6 +27,9 @@ const usage = `usage:
   sy board                                show the sessions, open or resume one with RET
   sy find [words]                         search past sessions, all of them without words
   sy resume <id>                          continue a session that has ended
+  sy summarize [-n count] [id...]         describe past sessions with Claude Haiku
+  sy summarize -auto on|off [-max-usage percent]
+                                          do it when sessions end
   sy index                                update the index of past sessions
   sy doctor                               check the setup and list live sessions
 
@@ -121,6 +124,8 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return updateIndex(ctx, files, stdout)
 	case len(args) == 2 && name == "resume":
 		return starter.resume(ctx, args[1], false)
+	case name == "summarize":
+		return starter.summarize(ctx, args[1:])
 	case name == "find":
 		return find(ctx, files, strings.Join(args[1:], " "), stdout, stderr)
 
@@ -155,6 +160,8 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 			return err
 		}
 		return archiveProcess(ctx, files, server, pid)
+	case len(args) == 1 && name == "_summarize":
+		return starter.summarizeNew(ctx)
 	case len(args) == 2 && name == "_resume":
 		return starter.resume(ctx, args[1], true)
 	case len(args) == 4 && name == "_resume":

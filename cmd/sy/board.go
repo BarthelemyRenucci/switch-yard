@@ -120,6 +120,9 @@ func runBoard(ctx context.Context, files layout.Layout, server tmux.Server, curr
 		Open:    open,
 		Archive: func(id string, archived bool) error { return archive(ctx, files, id, archived) },
 	}
+	summarizing, stop := context.WithCancel(ctx)
+	defer stop()
+	go keepSummarizing(summarizing, server.Self, server.Env)
 	_, err := tea.NewProgram(tui.New(do, current), tea.WithContext(ctx), tea.WithoutSignalHandler()).Run()
 	if ctx.Err() != nil {
 		return nil // interrupted by the user, or the terminal is gone

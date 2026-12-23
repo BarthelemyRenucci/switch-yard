@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,8 @@ const (
 	cardHeight   = cardLines + 1 // with the blank line below
 	columnWidth  = 22            // at least; with less room, some columns are hidden
 	help         = "RET open  a archive  C-s search  C-n/C-p/C-f/C-b move  C-g close"
+	summaryLines = 3
+	summaryFrom  = 20 // screen height; below, the cards need the room
 	emptyMessage = "No live session. Run sy in a project to start one."
 )
 
@@ -41,7 +44,7 @@ func (m Model) render() string {
 		return ""
 	}
 	shown := m.shown()
-	bodyHeight := m.height - 2 // header and footer
+	bodyHeight := m.bodyHeight()
 	width := m.width / len(shown)
 	columns := make([][]string, len(shown))
 	for i, column := range shown {
@@ -59,7 +62,34 @@ func (m Model) render() string {
 	if len(m.live.Cards)+len(m.past.Cards) == 0 {
 		lines[1] = fit(emptyMessage, m.width)
 	}
+	lines = append(lines, m.summary()...)
 	return strings.Join(append(lines, m.footer()), "\n")
+}
+
+// bodyHeight is the height left to the cards by the header, the summary and the
+// footer. It does not depend on the selection, for the cards to stay in place.
+func (m Model) bodyHeight() int {
+	height := m.height - 2
+	if m.height >= summaryFrom && slices.ContainsFunc(m.past.Cards, func(c board.Card) bool { return c.Summary != "" }) {
+		height -= summaryLines + 1
+	}
+	return height
+}
+
+// summary describes the selected session below the cards.
+func (m Model) summary() []string {
+	if m.bodyHeight() == m.height-2 {
+		return nil
+	}
+	c, _ := m.selection()
+	lines := make([]string, summaryLines+1) // the first one stays blank
+	wrapped := strings.Split(ansi.Wrap(c.Summary, m.width, ""), "\n")
+	if len(wrapped) > summaryLines {
+		wrapped = wrapped[:summaryLines]
+		wrapped[summaryLines-1] = ansi.Truncate(wrapped[summaryLines-1], m.width-1, "") + "…"
+	}
+	copy(lines[1:], wrapped)
+	return lines
 }
 
 // shown returns the columns that fit on the screen, around the selected one. The

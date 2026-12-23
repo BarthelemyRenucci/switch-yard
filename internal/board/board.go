@@ -28,6 +28,7 @@ type Card struct {
 	Since   time.Time        // when the session entered its state; zero when unknown
 	Started time.Time
 	PRs     []int // numbers of its pull requests
+	Summary string
 	// External is set for a session started outside sy. A session can be neither
 	// external nor joinable, when tmux does not answer.
 	External bool

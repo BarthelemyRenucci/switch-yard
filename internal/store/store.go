@@ -23,9 +23,9 @@ import (
 )
 
 // migrations bring the database from one version to the next. They must keep
-// the content of two tables: kept holds what the user did, and sessions may be
-// all that remains of transcripts that Claude Code has deleted. Only search can
-// be rebuilt. Do not change a migration that was released: add another.
+// the content of all tables but search. kept holds what the user did and the
+// summaries, and sessions may be all that remains of transcripts that Claude
+// Code has deleted. Do not change a migration that was released: add another.
 var migrations = []string{`
 CREATE TABLE kept (
 	session_id  TEXT PRIMARY KEY,
@@ -49,6 +49,22 @@ CREATE VIRTUAL TABLE search USING fts5(
 	title, prompts, repo, branch, prs,
 	tokenize = "unicode61 remove_diacritics 2", prefix = '2 3'
 );
+`, `
+ALTER TABLE kept ADD COLUMN summary TEXT;
+ALTER TABLE kept ADD COLUMN keywords TEXT;      -- one per line
+ALTER TABLE kept ADD COLUMN summary_of INTEGER; -- sessions.active_at at that time
+ALTER TABLE kept ADD COLUMN failure_of INTEGER; -- likewise, for the last failure
+ALTER TABLE kept ADD COLUMN failed_at INTEGER;  -- Unix seconds
+ALTER TABLE kept ADD COLUMN failures INTEGER NOT NULL DEFAULT 0; -- by weight, for failure_of
+CREATE TABLE pauses (account TEXT PRIMARY KEY, until INTEGER NOT NULL); -- of automatic summaries, in Unix seconds
+CREATE TABLE settings (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+CREATE VIRTUAL TABLE search2 USING fts5(
+	title, prompts, repo, branch, prs, summary, keywords,
+	tokenize = "unicode61 remove_diacritics 2", prefix = '2 3'
+);
+INSERT INTO search2 (rowid, title, prompts, repo, branch, prs) SELECT rowid, title, prompts, repo, branch, prs FROM search;
+DROP TABLE search;
+ALTER TABLE search2 RENAME TO search;
 `}
 
 // State tells which part of a transcript is indexed.
@@ -66,7 +82,8 @@ type Session struct {
 	State
 	Repo     string
 	Facts    transcript.Facts
-	Archived bool // set by Archive only
+	Archived bool   // set by Archive only
+	Summary  string // set by SetSummary only; may describe an earlier state
 }
 
 // Store is an open index.
@@ -112,7 +129,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err := s.migrate(ctx); err != nil {
 		db.Close()
 		if m := err.Error(); strings.Contains(m, "not a database") || strings.Contains(m, "malformed") {
-			err = fmt.Errorf("%w; it is damaged, and deleting it also loses which sessions are archived", err)
+			err = fmt.Errorf("%w; it is damaged, and deleting it also loses the archive and the summaries", err)
 		}
 		return fail(err)
 	}
@@ -215,8 +232,13 @@ func put(ctx context.Context, tx *sql.Tx, v Session) (stored bool, err error) {
 	for _, pr := range v.Facts.PRs {
 		prs = append(prs, pr.URL)
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO search (rowid, title, prompts, repo, branch, prs) VALUES (?, ?, ?, ?, ?, ?)",
-		num, fold(title), fold(strings.Join(v.Facts.Prompts, "\n")), fold(v.Repo), fold(v.Facts.Branch), strings.Join(prs, "\n"))
+	var summary, keywords string
+	err = tx.QueryRowContext(ctx, "SELECT ifnull(summary, ''), ifnull(keywords, '') FROM kept WHERE session_id = ?", v.ID).Scan(&summary, &keywords)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO search (rowid, title, prompts, repo, branch, prs, summary, keywords) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		num, fold(title), fold(strings.Join(v.Facts.Prompts, "\n")), fold(v.Repo), fold(v.Facts.Branch), strings.Join(prs, "\n"), fold(summary), fold(keywords))
 	return err == nil, err
 }
 
@@ -272,7 +294,7 @@ func (s *Store) Facts(ctx context.Context, id string) (transcript.Facts, error) 
 	return facts, nil
 }
 
-const columns = `SELECT s.id, s.path, s.inode, s.read, s.parser, s.revision, s.repo, s.facts, k.archived_at IS NOT NULL
+const columns = `SELECT s.id, s.path, s.inode, s.read, s.parser, s.revision, s.repo, s.facts, k.archived_at IS NOT NULL, ifnull(k.summary, '')
 	FROM sessions s LEFT JOIN kept k ON k.session_id = s.id `
 
 // Scope restricts a search to one side of the archive.
@@ -328,7 +350,7 @@ func (s *Store) Find(ctx context.Context, q Query) ([]Session, error) {
 	}
 	// The weights follow the columns of search: a title says more than a prompt.
 	return s.query(ctx, columns+"JOIN search ON search.rowid = s.num WHERE "+where+` AND search MATCH ?
-		ORDER BY bm25(search, 10, 1, 5, 3, 3), s.active_at DESC, s.id LIMIT ?`, append(args, match, q.Limit)...)
+		ORDER BY bm25(search, 10, 1, 5, 3, 3, 4, 6), s.active_at DESC, s.id LIMIT ?`, append(args, match, q.Limit)...)
 }
 
 // expression quotes each word, so that nothing is taken for FTS5 syntax. Words
@@ -359,7 +381,7 @@ func (s *Store) query(ctx context.Context, query string, args ...any) ([]Session
 		var v Session
 		var inode int64
 		var facts []byte
-		if err := rows.Scan(&v.ID, &v.Path, &inode, &v.Read, &v.Parser, &v.Revision, &v.Repo, &facts, &v.Archived); err != nil {
+		if err := rows.Scan(&v.ID, &v.Path, &inode, &v.Read, &v.Parser, &v.Revision, &v.Repo, &facts, &v.Archived, &v.Summary); err != nil {
 			return fail(err)
 		}
 		if json.Unmarshal(facts, &v.Facts) != nil {

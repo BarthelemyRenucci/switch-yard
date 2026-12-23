@@ -587,6 +587,31 @@ func TestHeaderKeepsTheNumbers(t *testing.T) {
 	}
 }
 
+func TestSummaryOfTheSelectedSession(t *testing.T) {
+	d := newDriver(t, 0, card(1, idle, "live"))
+	d.send(tea.WindowSizeMsg{Width: 60, Height: 24})
+	a, b := ended("a", false), ended("b", false)
+	a.Summary = strings.Repeat("Many words. ", 40)
+	d.showPast(a, b)
+	height := func() int { return strings.Count(d.m.render(), "\n") + 1 }
+	lines := func() []string { return strings.Split(ansi.Strip(d.m.render()), "\n") }
+	if height() != 24 || strings.Contains(d.m.render(), "Many words") {
+		t.Errorf("%d lines:\n%s", height(), d.m.render())
+	}
+	d.press("C-f").selectsKey("a")
+	if l := lines(); height() != 24 || !strings.HasPrefix(l[20], "Many words.") || !strings.HasSuffix(l[22], "…") {
+		t.Errorf("%d lines:\n%s", height(), strings.Join(l, "\n"))
+	}
+	if d.press("C-n"); height() != 24 || strings.Contains(d.m.render(), "Many words") {
+		t.Errorf("%d lines:\n%s", height(), d.m.render())
+	}
+	d.press("C-p")
+	d.send(tea.WindowSizeMsg{Width: 60, Height: 12}) // no room
+	if height() != 12 || strings.Contains(d.m.render(), "Many words") {
+		t.Errorf("%d lines:\n%s", height(), d.m.render())
+	}
+}
+
 func TestPastErrorIsShown(t *testing.T) {
 	d := newDriver(t, 0, card(1, idle, "live"))
 	d.send(pastMsg{Past: board.Past{Err: errors.New("disk\x1b is full")}})
