@@ -52,7 +52,7 @@ func standingBoard(ctx context.Context, files layout.Layout) error {
 		return err
 	}
 	return runBoard(ctx, files, server, 0, func(c board.Card) tea.Cmd {
-		cmd := exec.CommandContext(ctx, "tmux", tmux.AttachFromBoard(c.TmuxID)...)
+		cmd := exec.CommandContext(ctx, "tmux", server.AttachFromBoard(c.TmuxID)...)
 		cmd.Env = env
 		// Let tmux restore the terminal if sy is told to stop meanwhile.
 		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }

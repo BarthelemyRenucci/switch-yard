@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BarthelemyRenucci/switch-yard/internal/tmux"
 )
 
 // The test binary doubles as sy, so that tmux can call it back.
@@ -712,15 +714,31 @@ func TestBoardReturnsWhenItsSessionEnds(t *testing.T) {
 	}
 }
 
+// Opening a card after the server has stopped must not run the tmux
+// configuration of the user.
+func TestOpeningWithoutServerIgnoresTheUserConfiguration(t *testing.T) {
+	w := newWorld(t)
+	w.write(".tmux.conf", "set-environment -g X \"#(touch $HOME/log/user)\"\nrun-shell 'touch $HOME/log/user'\n")
+	args := tmux.Server{Self: w.self}.AttachFromBoard("$0")
+	if out, err := w.try("tmux", args...); err == nil {
+		t.Errorf("attached to nothing: %s", out)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if len(w.logs("user")) > 0 {
+		t.Error("the configuration of the user was read")
+	}
+}
+
 func TestSeveralBoardsOnOneSession(t *testing.T) {
 	w := newWorld(t)
 	plain := w.terminal(w.home, nil, "-a", "1")
 	w.started(1)
 	w.terminal(w.home, nil, "-a", "1")
 	w.started(2)
-	// A server started by an older sy has no hooks.
+	// A server started by an older sy has no hooks, and calls that sy.
 	w.inner("set-hook", "-gu", "client-session-changed")
 	w.inner("set-hook", "-gu", "client-detached")
+	w.inner("set-environment", "-g", "SY_BIN", "/an/older/sy")
 
 	tty := func(term string) string { return w.outer("display-message", "-p", "-t", term, "#{pane_tty}") }
 	open := func(term string) {

@@ -146,8 +146,11 @@ const (
 // terminal of the board, and bring the board back when that session ends. The
 // hooks are set here because an older sy may have started the server. The
 // terminal is listed last, so that attaching it does not count as a move.
-func AttachFromBoard(id string) []string {
-	return Args("set-hook", "-g", "client-session-changed", onMove, ";",
+func (s Server) AttachFromBoard(id string) []string {
+	// Should the server have just stopped, tmux would start one, and read the
+	// configuration of the user.
+	return Args("-f", "/dev/null", "set-environment", "-g", "SY_BIN", s.Self, ";",
+		"set-hook", "-g", "client-session-changed", onMove, ";",
 		"set-hook", "-g", "client-detached", onDetach, ";",
 		"attach-session", "-t", id, ";",
 		"run-shell", "-C", "set-option -ga @sy_boards ' #{client_name} '")

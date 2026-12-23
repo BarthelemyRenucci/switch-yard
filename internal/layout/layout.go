@@ -14,6 +14,7 @@ import (
 // session, and must still see every account.
 type Layout struct {
 	home     string
+	data     string
 	swapRoot string
 }
 
@@ -27,8 +28,11 @@ func New(home, xdgDataHome string) Layout {
 	if filepath.IsAbs(xdgDataHome) {
 		data = xdgDataHome
 	}
-	return Layout{home: home, swapRoot: filepath.Join(data, "claude-swap")}
+	return Layout{home: home, data: data, swapRoot: filepath.Join(data, "claude-swap")}
 }
+
+// Index is the index of past sessions, the only file that sy keeps.
+func (l Layout) Index() string { return filepath.Join(l.data, "switch-yard", "index.db") }
 
 // ClaudeDir is the configuration directory of the default login.
 func (l Layout) ClaudeDir() string { return filepath.Join(l.home, ".claude") }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/BarthelemyRenucci/switch-yard/internal/board"
@@ -18,11 +19,14 @@ import (
 	"github.com/BarthelemyRenucci/switch-yard/internal/launch"
 	"github.com/BarthelemyRenucci/switch-yard/internal/layout"
 	"github.com/BarthelemyRenucci/switch-yard/internal/statusline"
+	"github.com/BarthelemyRenucci/switch-yard/internal/text"
 )
 
 const usage = `usage:
   sy [-a account] [-- claude arguments]   start a session in this directory
   sy board                                show the live sessions, open one with RET
+  sy find [words]                         search past sessions, all of them without words
+  sy index                                update the index of past sessions
   sy doctor                               check the setup and list live sessions
 
 in a session:
@@ -53,9 +57,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, usage)
 		return 2
 	case !errors.Is(err, errReported):
-		fmt.Fprintln(stderr, "sy:", err)
+		fmt.Fprintln(stderr, "sy:", printable(err))
 	}
 	return 1
+}
+
+// printable returns the message of an error, which may name files, without
+// anything that a terminal would interpret.
+func printable(err error) string {
+	lines := strings.Split(err.Error(), "\n")
+	for i, line := range lines {
+		lines[i] = text.Clean(line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 var (
@@ -92,6 +106,11 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 
 	case len(args) == 1 && name == "board":
 		return standingBoard(ctx, files)
+
+	case len(args) == 1 && name == "index":
+		return updateIndex(ctx, files, stdout)
+	case name == "find":
+		return find(ctx, files, strings.Join(args[1:], " "), stdout, stderr)
 
 	// The commands below are called by tmux.
 	case len(args) == 2 && name == "_pane":
