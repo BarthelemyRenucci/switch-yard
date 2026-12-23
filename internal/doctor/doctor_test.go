@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/BarthelemyRenucci/switch-yard/internal/layout"
+	"github.com/BarthelemyRenucci/switch-yard/internal/tmux"
 )
 
 // healthy is a machine where every check passes and one session is live.
@@ -36,7 +37,13 @@ func healthy(t *testing.T) (Doctor, map[string]string, string) {
 		}
 		return out, nil
 	}
-	return Doctor{Layout: layout.New(home, ""), ProcRoot: filepath.Join(home, "proc"), Run: run}, outputs, home
+	return Doctor{Layout: layout.New(home, ""), ProcRoot: filepath.Join(home, "proc"), Run: run,
+		Panes: func(context.Context) ([]tmux.Pane, error) {
+			if message, ok := outputs["panes"]; ok {
+				return nil, errors.New(message)
+			}
+			return make([]tmux.Pane, 3), nil
+		}}, outputs, home
 }
 
 func write(t *testing.T, home, name, content string) {
@@ -75,7 +82,7 @@ func TestHealthyMachine(t *testing.T) {
 	if strings.Contains(out, "automated") {
 		t.Errorf("no automated session to mention:\n%s", out)
 	}
-	for _, want := range []string{"1 live", "needs you (input needed)", "2 b@example.com", "/work/app"} {
+	for _, want := range []string{"3 sessions started by sy", "1 live", "needs you (input needed)", "2 b@example.com", "/work/app"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
@@ -93,6 +100,7 @@ func TestProblems(t *testing.T) {
 	}{
 		"claude missing": {func(_ *testing.T, o map[string]string, _ string) { delete(o, "claude --version") }, "claude --version: not found", false},
 		"tmux missing":   {func(_ *testing.T, o map[string]string, _ string) { delete(o, "tmux -V") }, "tmux -V: not found", false},
+		"tmux silent":    {func(_ *testing.T, o map[string]string, _ string) { o["panes"] = "no answer" }, "FAIL  server     no answer", false},
 		"tmux too old":   {func(_ *testing.T, o map[string]string, _ string) { o["tmux -V"] = "tmux 3.2a" }, "3.3 or later", false},
 		"tmux unknown":   {func(_ *testing.T, o map[string]string, _ string) { o["tmux -V"] = "tmux master" }, "cannot read the version", true},
 		"no account": {func(t *testing.T, _ map[string]string, h string) {

@@ -1,0 +1,24 @@
+RUNNING 1                 NEEDS YOU 2               IDLE 6                    
+┃ (here) Fix login        ┃ Refactor the 日本語 pa… ┃ Idle 1                  
+┃ ● app                   ┃ ● a-re…ktree  feature/… ┃ ● app  main             
+┃ 1 a@example.com         ┃ 2 someone.with.a.long.… ┃ 1 a@example.com         
+┃ 3m                      ┃ 3m · permission prompt  ┃ 1h                      
+                                                                              
+                          ┃ untitled                █ Idle 2                  
+                          ┃ ● app                   █ ● app  main             
+                          ┃ account ?               █ 1 a@example.com         
+                          ┃ 2d · external           █ 2h                      
+                                                                              
+                                                    ┃ Idle 3                  
+                                                    ┃ ● app  main             
+                                                    ┃ 1 a@example.com         
+                                                    ┃ 3h                      
+                                                                              
+                                                    ┃ Idle 4                  
+                                                    ┃ ● app  main             
+                                                    ┃ 1 a@example.com         
+                                                    ┃ 4h                      
+                                                      ↑ 1 more  ↓ 1 more      
+                                                                              
+                                                                              
+RET open  C-n/C-p/C-f/C-b move  C-s search  C-g close

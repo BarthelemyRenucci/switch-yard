@@ -43,8 +43,9 @@ func TestDoctor(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
 	t.Setenv("PATH", bin)
+	t.Setenv("TMUX_TMPDIR", home)
 	for _, name := range []string{"tmux", "claude", "cswap"} {
-		write("bin/"+name, "#!/bin/sh\necho 'fake 9.9'\n")
+		write("bin/"+name, "#!/bin/sh\n[ \"$1\" = -L ] && exit\necho 'fake 9.9'\n")
 	}
 	stat, err := os.ReadFile("/proc/self/stat")
 	if err != nil {

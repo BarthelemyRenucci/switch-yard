@@ -9,20 +9,47 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNewSessionReportsFailures(t *testing.T) {
-	for _, failing := range []string{"new-session", "set-environment", "source-file"} {
+	for _, failing := range []string{"new-session", "set-option", "set-environment", "source-file"} {
 		s := Server{Self: "/bin/sy", Run: func(_ context.Context, _ []string, _ string, args ...string) (string, error) {
 			if slices.Contains(args, failing) {
 				return "", errors.New("refused")
 			}
 			return "$1\n", nil
 		}}
-		id, err := s.NewSession(context.Background(), 80, 24, []string{"x"})
+		id, err := s.NewSession(context.Background(), Session{Argv: []string{"x"}})
 		if err == nil || (id == "") != (failing == "new-session") {
 			t.Errorf("%s fails: got %q, %v", failing, id, err)
 		}
+	}
+}
+
+func TestNewSessionKeepsAccountAndDirectory(t *testing.T) {
+	var got []string
+	gone := false
+	s := Server{Run: func(_ context.Context, _ []string, _ string, args ...string) (string, error) {
+		if slices.Contains(args, "set-option") {
+			got = args[2:]
+		}
+		if gone && (slices.Contains(args, "set-option") || slices.Contains(args, "has-session")) {
+			return "", errors.New("no such session")
+		}
+		return "$7\n", nil
+	}}
+	session := Session{Argv: []string{"x"}, Account: "a@example.com", Dir: "/a b;"}
+	if _, err := s.NewSession(context.Background(), session); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"set-option", "-t", "$7", "@sy_account", "a%40example.com", ";", "set-option", "-t", "$7", "@sy_dir", "%2Fa+b%3B"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	gone = true // the caller explains that the session has ended
+	if id, err := s.NewSession(context.Background(), session); id != "$7" || err != nil {
+		t.Errorf("ended session: got %q, %v", id, err)
 	}
 }
 
@@ -36,7 +63,7 @@ func TestSessionsAreNamedInOrder(t *testing.T) {
 		return "$1\n", nil
 	}}
 	for range 12 {
-		if _, err := s.NewSession(context.Background(), 80, 24, []string{"x"}); err != nil {
+		if _, err := s.NewSession(context.Background(), Session{Argv: []string{"x"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -53,13 +80,13 @@ func TestOnlyThePrivateServerIsAddressed(t *testing.T) {
 		}
 		return "$1\n", nil
 	}}
-	if _, err := s.NewSession(context.Background(), 80, 24, []string{"x"}); err != nil {
+	if _, err := s.NewSession(context.Background(), Session{Argv: []string{"x"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Show(context.Background(), "/dev/pts/1", "$1"); err != nil {
 		t.Fatal(err)
 	}
-	if calls != 4 {
+	if calls != 5 {
 		t.Errorf("got %d calls", calls)
 	}
 }
@@ -114,15 +141,43 @@ func TestCopyCommand(t *testing.T) {
 	}
 }
 
+func TestPanes(t *testing.T) {
+	answer, failure := "", error(nil)
+	s := Server{Run: func(context.Context, []string, string, ...string) (string, error) { return answer, failure }}
+	answer = "$0 10 0 1700000000 a d\n$12 11 1 1700000001 a2 d%2Fa+b%3B%0A%23\n"
+	want := []Pane{
+		{SessionID: "$0", PID: 10, Created: time.Unix(1700000000, 0)},
+		{SessionID: "$12", PID: 11, Dead: true, Created: time.Unix(1700000001, 0), Account: "2", Dir: "/a b;\n#"},
+	}
+	if got, err := s.Panes(context.Background()); err != nil || !slices.Equal(got, want) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	answer = "$0 x 0 0 a d"
+	if _, err := s.Panes(context.Background()); err == nil {
+		t.Error("unexpected answer: want an error")
+	}
+	answer = ""
+	for message, wantErr := range map[string]bool{
+		"exit status 1: no server running on /tmp/x":                      false,
+		"exit status 1: error connecting to /tmp/x (No such file or dir)": false,
+		"deadline exceeded": true,
+	} {
+		failure = errors.New(message)
+		if got, err := s.Panes(context.Background()); (err != nil) != wantErr || len(got) != 0 {
+			t.Errorf("%s: got %v, %v", message, got, err)
+		}
+	}
+}
+
 func TestForwardedKeysLeaveOwnBindings(t *testing.T) {
 	keys := forwardedKeys()
-	for _, own := range []string{"'k'", "'C-f'", "'C-x'", "Left", "Right"} {
+	for _, own := range []string{"'k'", "'C-f'", "'C-x'", "'C-c'", "'b'", "Left", "Right"} {
 		if strings.Contains(keys, "cx "+own+" ") {
 			t.Errorf("%s would override a switch-yard binding", own)
 		}
 	}
 	// Chords of Claude Code 2.1.357.
-	for _, key := range []string{"C-k", "C-e", "C-a", "C-s", "C-b", "C-r", "C-_", "C-=", "C--", "Enter", "Tab", "Up", "Down", "=", "-", "b", "r", "y", "o", "x"} {
+	for _, key := range []string{"C-k", "C-e", "C-a", "C-s", "C-b", "C-r", "C-_", "C-=", "C--", "Enter", "Tab", "Up", "Down", "=", "-", "r", "y", "o", "x"} {
 		if !strings.Contains(keys, "cx '"+key+"' send-keys C-x '"+key+"'\n") {
 			t.Errorf("%s is not forwarded", key)
 		}

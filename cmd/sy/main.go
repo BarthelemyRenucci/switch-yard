@@ -12,22 +12,25 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/BarthelemyRenucci/switch-yard/internal/board"
 	"github.com/BarthelemyRenucci/switch-yard/internal/command"
 	"github.com/BarthelemyRenucci/switch-yard/internal/doctor"
 	"github.com/BarthelemyRenucci/switch-yard/internal/launch"
 	"github.com/BarthelemyRenucci/switch-yard/internal/layout"
-	"github.com/BarthelemyRenucci/switch-yard/internal/overview"
 	"github.com/BarthelemyRenucci/switch-yard/internal/statusline"
 )
 
 const usage = `usage:
   sy [-a account] [-- claude arguments]   start a session in this directory
+  sy board                                show the live sessions, open one with RET
   sy doctor                               check the setup and list live sessions
 
 in a session:
+  C-x b                 board of the live sessions
   C-x Right, C-x Left   next, previous session
   C-x C-f               new session in the same directory
   C-x k                 end the session
+  C-x C-c               leave the session running (detach)
   C-x C-x               send C-x to Claude Code
 `
 
@@ -77,11 +80,18 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		_, err := fmt.Fprint(stdout, usage)
 		return err
 	case len(args) == 1 && name == "doctor":
-		ok, err := doctor.Doctor{Layout: files, ProcRoot: procRoot, Run: command.Output}.Report(ctx, stdout)
+		server, err := newServer(os.Environ())
+		if err != nil {
+			return err
+		}
+		ok, err := doctor.Doctor{Layout: files, ProcRoot: procRoot, Panes: server.Panes, Run: command.Output}.Report(ctx, stdout)
 		if err == nil && !ok {
 			return errReported
 		}
 		return err
+
+	case len(args) == 1 && name == "board":
+		return standingBoard(ctx, files)
 
 	// The commands below are called by tmux.
 	case len(args) == 2 && name == "_pane":
@@ -91,8 +101,19 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		if err != nil {
 			return errUsage
 		}
-		_, err = fmt.Fprintln(stdout, statusline.Render(overview.Read(files, procRoot), pid, args[2] == "1"))
+		server, err := newServer(os.Environ())
+		if err != nil {
+			return err
+		}
+		snapshot := board.Read(ctx, files, server, procRoot) // sy doctor reports its errors
+		_, err = fmt.Fprintln(stdout, statusline.Render(snapshot, pid, args[2] == "1"))
 		return err
+	case len(args) == 3 && name == "_board":
+		pid, err := strconv.Atoi(args[1])
+		if err != nil {
+			return errUsage
+		}
+		return popupBoard(ctx, files, pid, args[2])
 	case len(args) == 3 && name == "_new":
 		pid, err := strconv.Atoi(args[1])
 		if err != nil {

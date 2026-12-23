@@ -37,7 +37,9 @@ type Live struct {
 	Kind       string // how the process runs, e.g. interactive, bg or daemon
 	Entrypoint string // what started it, e.g. cli or sdk-cli
 	StartedAt  time.Time
-	ConfigDir  string // configuration directory, which determines the login in use
+	// StatusSince is when Status last changed, or zero when unknown.
+	StatusSince time.Time
+	ConfigDir   string // configuration directory, which determines the login in use
 }
 
 // Automated reports whether no one is meant to interact with the session: a

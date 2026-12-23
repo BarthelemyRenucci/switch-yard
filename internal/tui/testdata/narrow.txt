@@ -1,0 +1,15 @@
+RUNNING 1  NEEDS YOU 2  IDLE 6  
+█ Refactor the 日本語 parser and every… 
+█ ● a-repos…:worktree  feature/also-lo… 
+█ 2 someone.with.a.long.name@example.c… 
+█ 3m · permission prompt                
+                                        
+┃ untitled                              
+┃ ● app                                 
+┃ account ?                             
+┃ 2d · external                         
+                                        
+                                        
+                                        
+                                        
+RET open  C-n/C-p/C-f/C-b move  C-s sea…

@@ -20,6 +20,7 @@ import (
 	"github.com/BarthelemyRenucci/switch-yard/internal/overview"
 	"github.com/BarthelemyRenucci/switch-yard/internal/session"
 	"github.com/BarthelemyRenucci/switch-yard/internal/text"
+	"github.com/BarthelemyRenucci/switch-yard/internal/tmux"
 	"github.com/BarthelemyRenucci/switch-yard/internal/transcript"
 )
 
@@ -27,6 +28,8 @@ import (
 type Doctor struct {
 	Layout   layout.Layout
 	ProcRoot string
+	// Panes lists the sessions of the private tmux server.
+	Panes func(ctx context.Context) ([]tmux.Pane, error)
 	// Run executes a command and returns its standard output.
 	Run func(ctx context.Context, name string, args ...string) (string, error)
 }
@@ -37,6 +40,11 @@ func (d Doctor) Report(ctx context.Context, w io.Writer) (ok bool, err error) {
 	p := &printer{w: w, ok: true}
 
 	p.result("tmux", d.tmux(ctx))
+	if panes, err := d.Panes(ctx); err != nil {
+		p.result("server", fail(err.Error()))
+	} else {
+		p.result("server", pass(fmt.Sprintf("%d sessions started by sy", len(panes))))
+	}
 	p.result("claude", d.version(ctx, "claude"))
 	p.result("cswap", d.version(ctx, "cswap"))
 	p.result("retention", d.retention())
@@ -47,8 +55,8 @@ func (d Doctor) Report(ctx context.Context, w io.Writer) (ok bool, err error) {
 	o := overview.Read(d.Layout, d.ProcRoot)
 	p.result("accounts", accountsResult(o.Accounts, o.AccountsErr))
 	summary := fmt.Sprintf("%d live", len(o.Sessions))
-	if o.Automated > 0 {
-		summary += fmt.Sprintf(", %d automated not shown", o.Automated)
+	if n := len(o.Automated); n > 0 {
+		summary += fmt.Sprintf(", %d automated not shown", n)
 	}
 	if o.SessionsErr != nil {
 		p.result("sessions", warn(summary+"\n"+o.SessionsErr.Error()))

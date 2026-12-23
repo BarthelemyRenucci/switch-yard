@@ -90,16 +90,15 @@ func (s starter) start(ctx context.Context, o options) (server tmux.Server, id s
 	if err != nil {
 		return server, "", err
 	}
-	self, err := os.Executable()
-	if err != nil {
+	if server, err = newServer(o.env); err != nil {
 		return server, "", err
 	}
 	path, err := request.Save()
 	if err != nil {
 		return server, "", err
 	}
-	server = tmux.Server{Run: command.OutputEnv, Env: o.env, Self: self}
-	id, err = server.NewSession(ctx, o.width, o.height, []string{self, "_pane", path})
+	id, err = server.NewSession(ctx, tmux.Session{
+		Argv: []string{server.Self, "_pane", path}, Width: o.width, Height: o.height, Account: o.account, Dir: o.dir})
 	if id == "" { // no pane will read the request
 		os.Remove(path)
 		return server, "", err

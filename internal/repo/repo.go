@@ -25,13 +25,37 @@ func Root(dir string) string {
 func Name(dir string) string {
 	root := Root(dir)
 	name := filepath.Base(root)
-	data, err := os.ReadFile(filepath.Join(root, ".git")) // a file only in worktrees and submodules
-	if err != nil {
-		return name
-	}
-	gitdir := strings.TrimSpace(strings.TrimPrefix(string(data), "gitdir:"))
-	if main, _, ok := strings.Cut(gitdir, "/.git/worktrees/"); ok {
+	if main, _, ok := strings.Cut(gitDir(root), "/.git/worktrees/"); ok {
 		return filepath.Base(main) + ":" + name
 	}
 	return name
+}
+
+// Branch returns the branch checked out in dir, the short commit ID when there
+// is none, or "" outside a repository.
+func Branch(dir string) string {
+	data, err := os.ReadFile(filepath.Join(gitDir(Root(dir)), "HEAD"))
+	if err != nil {
+		return ""
+	}
+	head := strings.TrimSpace(string(data))
+	if ref, ok := strings.CutPrefix(head, "ref: "); ok {
+		return strings.TrimPrefix(ref, "refs/heads/")
+	}
+	return head[:min(len(head), 7)]
+}
+
+// gitDir returns the Git directory of a repository. In worktrees and submodules,
+// .git is a file that points to it.
+func gitDir(root string) string {
+	path := filepath.Join(root, ".git")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return path
+	}
+	target := strings.TrimSpace(strings.TrimPrefix(string(data), "gitdir:"))
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(root, target)
+	}
+	return target
 }

@@ -25,6 +25,7 @@ const fakeCswap = `#!/bin/sh
 if [ "$1" = map ]; then [ -e "$HOME/map-fails" ] && exit 1; printf '%s\n' "$2|$3" >> "$HOME/log/map"; exit; fi
 if [ "$2" = 9 ]; then echo 'no such account' >&2; exit 3; fi
 printf '%s\n' "$@" > "$HOME/log/args.$$"
+if [ -e "$HOME/asks-first" ]; then pwd > "$HOME/log/pwd.$$"; exec cat; fi
 env > "$HOME/log/env.$$"
 start=$(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)
 mkdir -p "$HOME/.claude/sessions"
@@ -44,6 +45,7 @@ type world struct {
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
+	t.Parallel()                        // every world has its own home and tmux servers
 	home, err := os.MkdirTemp("", "sy") // short: socket paths are limited to 108 bytes
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +70,15 @@ func newWorld(t *testing.T) *world {
 	t.Cleanup(func() {
 		_, _ = w.try("tmux", "-L", "outer", "kill-server")
 		_, _ = w.try("tmux", "-L", "switch-yard", "kill-server")
-		os.RemoveAll(home)
+		// Processes that are still ending may write there again.
+		for range 100 {
+			os.RemoveAll(home)
+			time.Sleep(50 * time.Millisecond)
+			if _, err := os.Stat(home); os.IsNotExist(err) {
+				return
+			}
+		}
+		t.Errorf("%s cannot be removed", home)
 	})
 	return w
 }
@@ -512,7 +522,7 @@ func TestKeysReachClaude(t *testing.T) {
 	}
 	var want strings.Builder
 	for c := '!'; c <= '~'; c++ {
-		if c == 'k' {
+		if c == 'k' || c == 'b' {
 			continue
 		}
 		key := string(c)
@@ -522,7 +532,7 @@ func TestKeysReachClaude(t *testing.T) {
 		send("C-x", key)
 		want.WriteString("^X" + string(c))
 	}
-	for _, c := range "abceks" {
+	for _, c := range "abeks" {
 		send("C-x", "C-"+string(c))
 		want.WriteString("^X^" + strings.ToUpper(string(c)))
 	}
@@ -540,10 +550,178 @@ func TestKeysReachClaude(t *testing.T) {
 	})
 }
 
+func TestBoardPopup(t *testing.T) {
+	w := newWorld(t)
+	first := w.terminal(w.home+"/repo", nil, "-a", "1")
+	w.started(1)
+	second := w.terminal(w.home, nil, "-a", "2")
+	w.started(2)
+	w.eventually("two terminals", func() bool { return len(w.shown()) == 2 })
+	client := w.outer("display-message", "-p", "-t", first, "#{pane_tty}")
+	other := w.outer("display-message", "-p", "-t", second, "#{pane_tty}")
+
+	open := func() bool { return strings.Contains(w.screen(first), "NEEDS YOU 2") }
+	// A key pressed while the previous popup is closing is lost: press again.
+	openBoard := func() {
+		t.Helper()
+		last := time.Time{}
+		w.eventually("board", func() bool {
+			if time.Since(last) > time.Second {
+				w.outer("send-keys", "-t", first, "C-x", "b")
+				last = time.Now()
+			}
+			return open()
+		})
+	}
+	openBoard()
+	if s := w.screen(first); !strings.Contains(s, "(here) title #(touch") || strings.Contains(w.screen(second), "NEEDS YOU") {
+		t.Errorf("got\n%s", s)
+	}
+	w.outer("send-keys", "-t", first, "C-g")
+	w.eventually("closed", func() bool { return !open() })
+	if w.shown()[client] != "$0" {
+		t.Error("closing the board changed session")
+	}
+
+	openBoard()
+	w.outer("send-keys", "-t", first, "Enter") // the other session is selected
+	w.eventually("joined", func() bool { return w.shown()[client] == "$1" && !open() })
+
+	openBoard()
+	w.outer("send-keys", "-t", first, "Enter")
+	w.eventually("back", func() bool { return w.shown()[client] == "$0" })
+	if w.shown()[other] != "$1" {
+		t.Error("the other terminal moved")
+	}
+}
+
+func TestStandingBoard(t *testing.T) {
+	w := newWorld(t)
+	term := w.terminal(w.home, nil, "board")
+	w.eventually("empty board", func() bool { return strings.Contains(w.screen(term), "No live session") })
+	w.terminal(w.home+"/repo", nil, "-a", "2")
+	w.started(1)
+	card := func() bool { return strings.Contains(w.screen(term), "● repo") }
+	w.eventually("the session appears", card)
+
+	for range 2 { // the board survives a visit
+		w.outer("send-keys", "-t", term, "Enter")
+		w.eventually("attached in place", func() bool {
+			return len(w.shown()) == 2 && strings.Contains(w.screen(term), "repo │ 2 b@example.com")
+		})
+		w.outer("send-keys", "-t", term, "C-x", "C-c")
+		w.eventually("back on the board", func() bool {
+			return len(w.shown()) == 1 && card() && w.outer("display-message", "-p", "-t", term, "#{pane_title}") == "sy board"
+		})
+	}
+	w.inner("kill-session", "-t", "$0")
+	w.eventually("the session disappears", func() bool { return strings.Contains(w.screen(term), "No live session") })
+}
+
+func TestFailedSessionIsOnTheBoard(t *testing.T) {
+	w := newWorld(t)
+	w.terminal(filepath.Join(w.home, "repo"), nil, "-a", "9")
+	term := w.terminal(w.home, nil, "board")
+	w.eventually("failure", func() bool {
+		s := w.screen(term)
+		return strings.Contains(s, "ended with an error") && strings.Contains(s, "● repo")
+	})
+}
+
+// "Trust this folder?" comes before Claude Code registers the session.
+func TestSessionAskingBeforeItRegisters(t *testing.T) {
+	w := newWorld(t)
+	first := w.terminal(w.home, nil, "-a", "1")
+	w.started(1)
+	w.write("asks-first", "")
+	dir := filepath.Join(w.home, "a ;#{pid}\n%41;")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stuck := w.terminal(dir, nil, "-a", "b@example.com")
+	w.started(2)
+	board := w.terminal(w.home, nil, "board")
+	w.eventually("starting", func() bool { return strings.Contains(w.screen(board), "starting") })
+	w.eventually("the question is noticed", func() bool {
+		s := w.screen(board)
+		return strings.Contains(s, "question at startup") && strings.Contains(s, "● a ;#{pid} %41;") && strings.Contains(s, "2 b@example.com")
+	})
+	w.eventually("the other bar counts it", func() bool { return strings.Contains(w.screen(first), "1 waiting for you") })
+	w.eventually("its own bar names it", func() bool { return strings.Contains(w.screen(stuck), "a ;#{pid} %41; │ 2 b@example.com") })
+}
+
+// When tmux does not answer, a session of sy must not pass for an external one.
+func TestBoardWithoutAnswerFromTmux(t *testing.T) {
+	w := newWorld(t)
+	w.terminal(w.home, nil, "-a", "1")
+	w.started(1)
+	w.failingTmux("list-panes", "echo boom >&2; exit 1")
+	term := w.terminal(w.home, nil, "board")
+	w.eventually("card and error", func() bool {
+		s := w.screen(term)
+		return strings.Contains(s, "title #(") && strings.Contains(s, "Run sy doctor")
+	})
+	if s := w.screen(term); strings.Contains(s, "external") {
+		t.Errorf("got\n%s", s)
+	}
+	w.outer("send-keys", "-t", term, "Enter")
+	w.eventually("explanation", func() bool { return strings.Contains(w.screen(term), "tmux does not answer") })
+}
+
+func TestBoardMentionsWhatItCannotRead(t *testing.T) {
+	for name, file := range map[string]string{
+		"session":  fmt.Sprintf(".claude/sessions/%d.json", os.Getpid()),
+		"accounts": ".local/share/claude-swap/sequence.json",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.write(file, "{")
+			term := w.terminal(w.home, nil, "board")
+			w.eventually("error", func() bool { return strings.Contains(w.screen(term), "Run sy doctor") })
+		})
+	}
+}
+
+func TestStandingBoardReportsWhatItCannotOpen(t *testing.T) {
+	w := newWorld(t)
+	w.terminal(w.home, nil, "-a", "1")
+	w.started(1)
+	w.failingTmux("attach-session", "exit 1")
+	term := w.terminal(w.home, nil, "board")
+	w.eventually("card", func() bool { return strings.Contains(w.screen(term), "title #(") })
+	w.outer("send-keys", "-t", term, "Enter")
+	w.eventually("error", func() bool { return strings.Contains(w.screen(term), "cannot be opened") })
+}
+
+// Being stopped while a session is open must leave a usable terminal.
+func TestStoppingTheBoardRestoresTheTerminal(t *testing.T) {
+	w := newWorld(t)
+	w.terminal(w.home, nil, "-a", "1")
+	w.started(1)
+	w.write("shell", fmt.Sprintf("#!/bin/sh\n'%s' board\nstty -a > $HOME/log/stty\nsleep 60\n", w.self))
+	self := w.self
+	w.self = filepath.Join(w.home, "shell")
+	term := w.terminal(w.home, nil)
+	w.self = self
+	w.eventually("card", func() bool { return strings.Contains(w.screen(term), "title #(") })
+	w.outer("send-keys", "-t", term, "Enter")
+	w.eventually("attached", func() bool { return len(w.shown()) == 2 })
+	if out, err := w.try("pkill", "-TERM", "-P", w.outer("display-message", "-p", "-t", term, "#{pane_pid}")); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	w.eventually("shell is back", func() bool { return len(w.logs("stty")) == 1 && w.logs("stty")[0] != "" })
+	if got := " " + strings.Join(strings.Fields(w.logs("stty")[0]), " "); strings.Contains(got, " -icanon") || strings.Contains(got, " -echo ") {
+		t.Errorf("the terminal is left in raw mode:%s", got)
+	}
+}
+
 func TestNeedsTerminal(t *testing.T) {
 	w := newWorld(t)
 	if out, err := w.try(w.self, "-a", "1"); err == nil || !strings.Contains(out, "needs a terminal") {
 		t.Errorf("got %q, %v", out, err)
+	}
+	if out, err := w.try(w.self, "board"); err == nil || !strings.Contains(out, "needs a terminal") {
+		t.Errorf("board: got %q, %v", out, err)
 	}
 	if out, err := w.try("tmux", "-L", "switch-yard", "list-sessions"); err == nil {
 		t.Errorf("a session was created: %s", out)

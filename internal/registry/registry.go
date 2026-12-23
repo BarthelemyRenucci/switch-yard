@@ -39,33 +39,42 @@ type entry struct {
 	Kind       string `json:"kind"`
 	Entrypoint string `json:"entrypoint"`
 	StartedAt  int64  `json:"startedAt"` // Unix milliseconds
+	StatusAt   int64  `json:"statusUpdatedAt"`
 }
 
-// Read returns the sessions whose process is running. The error joins every
-// problem met along the way; the sessions returned with it are valid.
-func (r Reader) Read() ([]session.Live, error) {
-	var live []session.Live
+// Result is what could be read. The sessions are valid even when Err is set.
+type Result struct {
+	Live       []session.Live
+	Unreadable []int // PIDs of running processes whose entry makes no sense
+	Err        error // every problem met along the way
+}
+
+// Read returns the sessions whose process is running.
+func (r Reader) Read() Result {
+	var all Result
 	var problems []error
 	for _, dir := range r.ConfigDirs {
-		sessions, err := r.readDir(filepath.Join(dir, "sessions"))
-		for i := range sessions {
-			sessions[i].ConfigDir = dir
+		one := r.readDir(filepath.Join(dir, "sessions"))
+		for i := range one.Live {
+			one.Live[i].ConfigDir = dir
 		}
-		live = append(live, sessions...)
-		problems = append(problems, err)
+		all.Live = append(all.Live, one.Live...)
+		all.Unreadable = append(all.Unreadable, one.Unreadable...)
+		problems = append(problems, one.Err)
 	}
-	return live, errors.Join(problems...)
+	all.Err = errors.Join(problems...)
+	return all
 }
 
-func (r Reader) readDir(dir string) ([]session.Live, error) {
+func (r Reader) readDir(dir string) (result Result) {
 	files, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil // no session was ever started with this directory
+		return result // no session was ever started with this directory
 	}
 	if err != nil {
-		return nil, fmt.Errorf("list live sessions: %w", err)
+		result.Err = fmt.Errorf("list live sessions: %w", err)
+		return result
 	}
-	var live []session.Live
 	var problems []error
 	for _, f := range files {
 		// The directory also holds <pid>.<hash>.key secrets: open only <pid>.json.
@@ -76,13 +85,15 @@ func (r Reader) readDir(dir string) ([]session.Live, error) {
 		s, running, err := r.readEntry(filepath.Join(dir, f.Name()), pid)
 		if err != nil {
 			problems = append(problems, err)
+			result.Unreadable = append(result.Unreadable, pid)
 			continue
 		}
 		if running {
-			live = append(live, s)
+			result.Live = append(result.Live, s)
 		}
 	}
-	return live, errors.Join(problems...)
+	result.Err = errors.Join(problems...)
+	return result
 }
 
 func pidFromName(name string) (int, bool) {
@@ -114,7 +125,7 @@ func (r Reader) readEntry(path string, pid int) (s session.Live, running bool, e
 	if e.ProcStart != start {
 		return s, false, nil // the PID now belongs to another process
 	}
-	return session.Live{
+	s = session.Live{
 		PID:        e.PID,
 		ID:         e.SessionID,
 		CWD:        e.CWD,
@@ -124,7 +135,11 @@ func (r Reader) readEntry(path string, pid int) (s session.Live, running bool, e
 		Kind:       e.Kind,
 		Entrypoint: e.Entrypoint,
 		StartedAt:  time.UnixMilli(e.StartedAt),
-	}, true, nil
+	}
+	if e.StatusAt > 0 {
+		s.StatusSince = time.UnixMilli(e.StatusAt)
+	}
+	return s, true, nil
 }
 
 const (

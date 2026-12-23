@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"slices"
@@ -32,9 +33,19 @@ type Server struct {
 // Args returns the tmux arguments that address the private server.
 func Args(args ...string) []string { return append([]string{"-L", socket}, args...) }
 
-// NewSession starts argv in a new detached session and returns the session ID.
+// Session describes a session to create.
+type Session struct {
+	Argv          []string
+	Width, Height int
+	// Account and Dir are kept by tmux, to name the session on the board before
+	// Claude Code registers it, or if it never does.
+	Account string
+	Dir     string
+}
+
+// NewSession starts Argv in a new detached session and returns the session ID.
 // With an ID, an error means that the session runs on an outdated configuration.
-func (s Server) NewSession(ctx context.Context, width, height int, argv []string) (id string, err error) {
+func (s Server) NewSession(ctx context.Context, session Session) (id string, err error) {
 	config, err := os.CreateTemp("", "switch-yard-*.conf")
 	if err != nil {
 		return "", fmt.Errorf("write tmux configuration: %w", err)
@@ -52,8 +63,8 @@ func (s Server) NewSession(ctx context.Context, width, height int, argv []string
 	// tmux orders sessions by name, so the name is the time of creation.
 	args := []string{"-f", config.Name(), "new-session", "-d", "-P", "-F", "#{session_id}",
 		"-s", strconv.FormatInt(time.Now().UnixNano(), 10),
-		"-x", strconv.Itoa(width), "-y", strconv.Itoa(height), "--"}
-	out, err := s.tmux(ctx, append(args, argv...)...)
+		"-x", strconv.Itoa(session.Width), "-y", strconv.Itoa(session.Height), "--"}
+	out, err := s.tmux(ctx, append(args, session.Argv...)...)
 	if err != nil {
 		return "", err
 	}
@@ -66,7 +77,49 @@ func (s Server) NewSession(ctx context.Context, width, height int, argv []string
 	if _, err := s.tmux(ctx, "source-file", config.Name()); err != nil {
 		return id, fmt.Errorf("configure tmux: %w", err)
 	}
+
+	// Escaped, the values hold no character that tmux or Panes would interpret.
+	if _, err := s.tmux(ctx, "set-option", "-t", id, "@sy_account", url.QueryEscape(session.Account), ";",
+		"set-option", "-t", id, "@sy_dir", url.QueryEscape(session.Dir)); err != nil && s.Exists(ctx, id) {
+		return id, fmt.Errorf("configure tmux: %w", err)
+	}
 	return id, nil
+}
+
+// Pane is the terminal of one session on the private server.
+type Pane struct {
+	SessionID string
+	PID       int  // also the PID of Claude Code
+	Dead      bool // the process failed, and the pane shows why
+	Created   time.Time
+	Account   string // as given to Session, or empty
+	Dir       string // likewise
+}
+
+// Panes lists the sessions of the private server. No server means no session.
+func (s Server) Panes(ctx context.Context) ([]Pane, error) {
+	out, err := s.tmux(ctx, "list-panes", "-a", "-F", "#{session_id} #{pane_pid} #{pane_dead} #{session_created} a#{@sy_account} d#{@sy_dir}")
+	if err != nil {
+		if m := err.Error(); strings.Contains(m, "no server running") || strings.Contains(m, "error connecting to") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var panes []Pane
+	for line := range strings.Lines(out) {
+		var p Pane
+		var dead, created int64
+		var account, dir string
+		if _, err := fmt.Sscan(line, &p.SessionID, &p.PID, &dead, &created, &account, &dir); err != nil {
+			return panes, fmt.Errorf("unexpected answer from tmux %q: %w", line, err)
+		}
+		// Values that cannot be decoded were not written by sy.
+		p.Account, _ = url.QueryUnescape(strings.TrimPrefix(account, "a"))
+		p.Dir, _ = url.QueryUnescape(strings.TrimPrefix(dir, "d"))
+		p.Dead, p.Created = dead == 1, time.Unix(created, 0)
+		panes = append(panes, p)
+	}
+	return panes, nil
 }
 
 // Exists reports whether a session is still there.
@@ -113,7 +166,7 @@ func copyCommand(env []string, lookPath func(string) (string, error)) string {
 // forwardedKeys binds every key that Claude Code could use after C-x and that
 // sy does not. tmux cannot forward "any other key", so they are listed.
 func forwardedKeys() string {
-	taken := map[string]bool{"C-x": true, "C-f": true, "k": true}
+	taken := map[string]bool{"C-x": true, "C-f": true, "C-c": true, "b": true, "k": true}
 	keys := []string{"Enter", "Tab", "Space", "BSpace", "Escape", "Up", "Down", "BTab", "C-Space", "C-_", "C-=", "C--"}
 	named := []string{"Home", "End", "PPage", "NPage", "IC", "DC"}
 	for n := 1; n <= 12; n++ {

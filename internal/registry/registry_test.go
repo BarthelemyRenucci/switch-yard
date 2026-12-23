@@ -50,7 +50,8 @@ func (f *fixture) entry(dir int, name, content string) {
 }
 
 func (f *fixture) read() ([]session.Live, error) {
-	return Reader{ConfigDirs: f.dirs, ProcRoot: f.proc}.Read()
+	r := Reader{ConfigDirs: f.dirs, ProcRoot: f.proc}.Read()
+	return r.Live, r.Err
 }
 
 func valid(pid int, start string) string {
@@ -61,7 +62,7 @@ func TestReadAllFields(t *testing.T) {
 	f := newFixture(t, 1)
 	f.process(10, "S", "555")
 	f.entry(0, "10.json", `{"pid":10,"procStart":"555","sessionId":"abc","cwd":"/work/démo app",
-		"name":"Fix login","status":"waiting","waitingFor":"permission prompt","startedAt":1700000000123,
+		"name":"Fix login","status":"waiting","waitingFor":"permission prompt","startedAt":1700000000123,"statusUpdatedAt":1700000005000,
 		"kind":"interactive","entrypoint":"cli",
 		"futureField":{"nested":[1]}}`)
 
@@ -72,7 +73,7 @@ func TestReadAllFields(t *testing.T) {
 	want := session.Live{PID: 10, ID: "abc", CWD: "/work/démo app", Name: "Fix login",
 		Status: session.StatusWaiting, WaitingFor: "permission prompt",
 		Kind: "interactive", Entrypoint: "cli", StartedAt: time.UnixMilli(1700000000123),
-		ConfigDir: f.dirs[0]}
+		StatusSince: time.UnixMilli(1700000005000), ConfigDir: f.dirs[0]}
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
@@ -132,9 +133,13 @@ func TestReadReportsBadEntryAndKeepsOthers(t *testing.T) {
 			f.entry(0, "10.json", content)
 			f.entry(0, "11.json", valid(11, "2"))
 
-			got, err := f.read()
+			r := Reader{ConfigDirs: f.dirs, ProcRoot: f.proc}.Read()
+			got, err := r.Live, r.Err
 			if len(got) != 1 || got[0].PID != 11 {
 				t.Errorf("the valid session is lost: %+v", got)
+			}
+			if len(r.Unreadable) != 1 || r.Unreadable[0] != 10 {
+				t.Errorf("unreadable: got %v, want 10", r.Unreadable)
 			}
 			if err == nil || !strings.Contains(err.Error(), "10.json") {
 				t.Errorf("error must name the bad file, got %v", err)
@@ -155,8 +160,8 @@ func TestReadRetriesHalfWrittenEntry(t *testing.T) {
 			}
 			return os.ReadFile(path)
 		}}
-		if got, err := r.Read(); err != nil || len(got) != 1 {
-			t.Errorf("%s: got %+v, %v; want the session", name, got, err)
+		if got := r.Read(); got.Err != nil || len(got.Live) != 1 {
+			t.Errorf("%s: got %+v; want the session", name, got)
 		}
 	}
 }
@@ -168,8 +173,8 @@ func TestReadSessionEndingMeanwhile(t *testing.T) {
 	r := Reader{ConfigDirs: f.dirs, ProcRoot: f.proc, readFile: func(string) ([]byte, error) {
 		return nil, os.ErrNotExist
 	}}
-	if got, err := r.Read(); err != nil || len(got) != 0 {
-		t.Errorf("got %+v, %v; want nothing", got, err)
+	if got := r.Read(); got.Err != nil || len(got.Live)+len(got.Unreadable) != 0 {
+		t.Errorf("got %+v; want nothing", got)
 	}
 }
 
@@ -178,7 +183,7 @@ func TestReadToleratesOptionalFieldChangingType(t *testing.T) {
 	f.process(10, "S", "1")
 	f.entry(0, "10.json", `{"waitingFor":{"kind":"x"},"startedAt":"now","pid":10,"procStart":"1","sessionId":"x","status":"waiting"}`)
 	got, err := f.read()
-	if err != nil || len(got) != 1 || got[0].Status != session.StatusWaiting {
+	if err != nil || len(got) != 1 || got[0].Status != session.StatusWaiting || !got[0].StatusSince.IsZero() {
 		t.Errorf("got %+v, %v; want the session", got, err)
 	}
 }

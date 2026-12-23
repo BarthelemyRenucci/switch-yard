@@ -23,7 +23,8 @@ type Overview struct {
 	AccountsErr error
 	Sessions    []Session
 	SessionsErr error
-	Automated   int // live sessions left out because no one interacts with them
+	Automated   []int // PIDs left out because no one interacts with them
+	Unreadable  []int // PIDs whose registry entry makes no sense
 }
 
 // Read takes a new overview.
@@ -32,15 +33,16 @@ func Read(l layout.Layout, procRoot string) Overview {
 	o.Accounts, o.AccountsErr = account.Load(l.SwapAccounts())
 
 	dirs, dirsErr := l.ConfigDirs()
-	live, liveErr := registry.Reader{ConfigDirs: dirs, ProcRoot: procRoot}.Read()
-	problems := []error{dirsErr, liveErr}
+	live := registry.Reader{ConfigDirs: dirs, ProcRoot: procRoot}.Read()
+	problems := []error{dirsErr, live.Err}
+	o.Unreadable = live.Unreadable
 
 	// The account comes from the configuration directory, not from the
 	// transcript: `cswap switch` changes the login under a running session.
 	byDir := map[string]*account.Account{}
-	for _, s := range live {
+	for _, s := range live.Live {
 		if s.Automated() {
-			o.Automated++
+			o.Automated = append(o.Automated, s.PID)
 			continue
 		}
 		a, done := byDir[s.ConfigDir]

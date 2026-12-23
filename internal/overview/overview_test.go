@@ -49,7 +49,7 @@ func TestRead(t *testing.T) {
 		return got
 	}
 	o := Read(l, filepath.Join(home, "proc"))
-	if o.AccountsErr != nil || o.SessionsErr != nil || o.Automated != 1 {
+	if o.AccountsErr != nil || o.SessionsErr != nil || len(o.Automated) != 1 || o.Automated[0] != 11 {
 		t.Fatalf("got %+v", o)
 	}
 	if got, want := fmt.Sprint(numbers(o)), "map[10:1 12:2 13:0]"; got != want {
@@ -60,6 +60,11 @@ func TestRead(t *testing.T) {
 	write(".claude.json", `{"oauthAccount":{"accountUuid":"u2"}}`)
 	if got := numbers(Read(l, filepath.Join(home, "proc"))); got[10] != 2 {
 		t.Errorf("after a switch: got account %d, want 2", got[10])
+	}
+
+	write(".claude/sessions/12.json", `{`)
+	if o := Read(l, filepath.Join(home, "proc")); len(o.Unreadable) != 1 || o.Unreadable[0] != 12 {
+		t.Errorf("unreadable: got %v, want 12", o.Unreadable)
 	}
 
 	write(".claude.json", `{`)
