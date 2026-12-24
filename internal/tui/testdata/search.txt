@@ -1,12 +1,24 @@
-RUNNING 1                 NEEDS YOU 0               IDLE 0  › DONE 0  › ARCH 0
-█ (here) Fix login                                                            
-█ ● app                                                                       
-█ 1 a@example.com                                                             
-█ 3m                                                                          
-                                                                              
-                                                                              
-                                                                              
-                                                                              
-                                                                              
-                                                                              
-Search: log█
+Search: █                                                                   1/12
+
+█ Refactor the 日本語 parser and everything…  needs you · permission prompt · 3m
+█ ● a-repository-with…-long-name:worktree   2 someone.with.a.long.name@example.…
+
+┃ untitled                                             needs you · 2d · external
+┃ ● app   account ?                                                             
+
+┃ (here) Fix login                                                  running · 3m
+┃ ● app   1 a@example.com                                                       
+
+┃ Idle 0                                                              idle · now
+┃ ● app   1 a@example.com   main                                                
+
+┃ Idle 1                                                               idle · 1h
+┃ ● app   1 a@example.com   main                                                
+
+┃ Idle 2                                                               idle · 2h
+┃ ● app   1 a@example.com   main                                                
+
+┃ Idle 3                                                               idle · 3h
+┃ ● app   1 a@example.com   main                                                
+
+RET open  C-n/C-p move  C-g back to the board

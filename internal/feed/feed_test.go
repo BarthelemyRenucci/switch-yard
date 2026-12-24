@@ -125,3 +125,22 @@ func TestCardPlaceIsSafeToDisplay(t *testing.T) {
 		t.Errorf("got %q, %q", c.Repo, c.Branch)
 	}
 }
+
+// Such a session has no terminal, but Claude Code can show it.
+func TestBackgroundSessions(t *testing.T) {
+	for i, tt := range []struct {
+		kind, job string
+		inPane    bool
+		want      string
+	}{{"bg", "j\x1b", false, "j "}, {"bg", "", false, ""}, {"bg", "j", true, ""}, {"interactive", "j", false, ""}} {
+		s := live(1, session.StatusIdle, 1)
+		s.Kind, s.Job = tt.kind, tt.job
+		var panes []tmux.Pane
+		if tt.inPane {
+			panes = []tmux.Pane{{PID: 1, SessionID: "$1"}}
+		}
+		if c := cards(overview.Overview{Sessions: []overview.Session{s}}, panes, true, at(9))[0]; c.Job != tt.want {
+			t.Errorf("%d: got %q", i, c.Job)
+		}
+	}
+}

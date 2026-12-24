@@ -58,6 +58,9 @@ func cards(o overview.Overview, panes []tmux.Pane, panesKnown bool, now time.Tim
 		if !known {
 			c.Detail = "unknown state " + string(s.Status) + "?"
 		}
+		if c.External && s.Background() {
+			c.Job = text.Clean(s.Job)
+		}
 		locate(&c, s.CWD)
 		all = append(all, c)
 	}

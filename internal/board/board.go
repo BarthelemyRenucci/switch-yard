@@ -29,9 +29,15 @@ type Card struct {
 	Started time.Time
 	PRs     []int // numbers of its pull requests
 	Summary string
+	// For the results of a search. Excerpt is a prompt.
+	Keywords []string
+	Excerpt  string
 	// External is set for a session started outside sy. A session can be neither
 	// external nor joinable, when tmux does not answer.
 	External bool
+	// Job is set when Claude Code runs the session in its own background, and is
+	// what sy attach takes. The session is external too.
+	Job string
 }
 
 // Ended reports whether the session has no process any more.
@@ -64,13 +70,21 @@ type Snapshot struct {
 	Err        error
 }
 
-// Past holds the ended sessions that match a search. Some may be running again.
+// Past holds the ended sessions of the board. Some may be running again.
 type Past struct {
 	Cards []Card
 	PRs   map[string][]int // pull requests of the live sessions, by session ID
 	// More tells which columns are incomplete, having too many sessions.
 	More map[session.Column]bool
 	Err  error
+}
+
+// Found holds the sessions that match a search, best match first, whether they
+// have ended or not.
+type Found struct {
+	Cards []Card
+	More  bool // whether there are too many to show
+	Err   error
 }
 
 // Waiting counts the sessions that wait for the user and that a key can reach,

@@ -27,6 +27,7 @@ const usage = `usage:
   sy board                                show the sessions, open or resume one with RET
   sy find [words]                         search past sessions, all of them without words
   sy resume <id>                          continue a session that has ended
+  sy attach <id>                          show a background session of Claude Code
   sy summarize [-n count] [id...]         describe past sessions with Claude Haiku
   sy summarize -auto on|off [-max-usage percent]
                                           do it when sessions end
@@ -128,6 +129,8 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return updateIndex(ctx, files, stdout)
 	case len(args) == 2 && name == "resume":
 		return starter.resume(ctx, args[1], false)
+	case len(args) == 2 && name == "attach":
+		return attachBackground(files, args[1])
 	case name == "summarize":
 		return starter.summarize(ctx, args[1:])
 	case name == "find":

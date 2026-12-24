@@ -7,6 +7,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/BarthelemyRenucci/switch-yard/internal/board"
 )
 
 const (
@@ -35,6 +37,9 @@ func (m *Model) startSlide() tea.Cmd {
 	next := slide{room: innerWidth(m.cardWidth()), epoch: m.slide.epoch}
 	if c, ok := m.selection(); ok {
 		next.key, next.title = c.Key(), m.title(c)
+		if m.search.on {
+			next.room = m.resultRoom(c)
+		}
 	}
 	next.offset = m.slide.offset
 	if next == m.slide {
@@ -65,6 +70,15 @@ func (m *Model) advanceSlide(msg slideMsg) tea.Cmd {
 
 // hidden is how many cells of the title do not fit.
 func (s slide) hidden() int { return lipgloss.Width(s.title) - s.room }
+
+// slid is the title of a card, without the cells that are hidden for now.
+func (m Model) slid(c board.Card) string {
+	title := m.title(c)
+	if c.Key() == m.slide.key {
+		title = skip(title, m.slide.offset)
+	}
+	return title
+}
 
 // skip removes the first cells of s. Half of a wide character becomes a space.
 func skip(s string, cells int) string {

@@ -14,6 +14,7 @@ import (
 	"github.com/BarthelemyRenucci/switch-yard/internal/layout"
 	"github.com/BarthelemyRenucci/switch-yard/internal/session"
 	"github.com/BarthelemyRenucci/switch-yard/internal/store"
+	"github.com/BarthelemyRenucci/switch-yard/internal/transcript"
 )
 
 type home struct {
@@ -61,18 +62,27 @@ func (h home) archive(id string) {
 	}
 }
 
-func (h home) past(words string, live ...string) board.Past {
+func (h home) past(live ...string) board.Past {
 	h.t.Helper()
-	past := Past(context.Background(), h.files, words, live)
+	past := Past(context.Background(), h.files, live)
 	if past.Err != nil {
 		h.t.Fatal(past.Err)
 	}
 	return past
 }
 
-func ids(p board.Past, column session.Column) string {
+func (h home) search(words string) board.Found {
+	h.t.Helper()
+	found := Search(context.Background(), h.files, words)
+	if found.Err != nil {
+		h.t.Fatal(found.Err)
+	}
+	return found
+}
+
+func ids(cards []board.Card, column session.Column) string {
 	var all []string
-	for _, c := range p.Cards {
+	for _, c := range cards {
 		if c.Column == column {
 			all = append(all, c.ID)
 		}
@@ -87,19 +97,19 @@ func TestPast(t *testing.T) {
 	h.session("old", 9, h.dir)
 	h.session("kept", 9, h.dir)
 	h.session("moved", 2, h.dir+"/deleted")
-	h.past("")
+	h.past()
 	h.archive("kept")
 	s, err := store.Open(context.Background(), h.files.Index())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetSummary(context.Background(), "new", time.Now(), "sum\x1b", nil); err != nil {
+	if err := s.SetSummary(context.Background(), "new", time.Now(), "sum\x1b", []string{"alpha", "be\x1bta"}); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
 
-	p := h.past("", "new", "not indexed yet")
-	if done, archived := ids(p, session.ColumnDone), ids(p, session.ColumnArchived); done != "moved new" || archived != "kept" {
+	p := h.past("new", "not indexed yet")
+	if done, archived := ids(p.Cards, session.ColumnDone), ids(p.Cards, session.ColumnArchived); done != "moved new" || archived != "kept" {
 		t.Errorf("done %q, archived %q", done, archived)
 	}
 	if !slices.Equal(p.PRs["new"], []int{7}) || len(p.More) != 0 {
@@ -116,13 +126,40 @@ func TestPast(t *testing.T) {
 			t.Errorf("%s: detail %q", c.ID, c.Detail)
 		}
 	}
-	// A search has no age limit.
-	p = h.past("ask")
-	if done, archived := ids(p, session.ColumnDone), ids(p, session.ColumnArchived); done != "moved new old" || archived != "kept" {
-		t.Errorf("done %q, archived %q", done, archived)
+
+	// A search has no age limit, even without words.
+	for _, words := range []string{"", "ask"} {
+		f := h.search(words)
+		if done, archived := ids(f.Cards, session.ColumnDone), ids(f.Cards, session.ColumnArchived); done != "moved new old" || archived != "kept" || f.More {
+			t.Errorf("%q: done %q, archived %q", words, done, archived)
+		}
 	}
-	if p = h.past("old"); ids(p, session.ColumnDone) != "old" || ids(p, session.ColumnArchived) != "" {
-		t.Errorf("got %+v", p.Cards)
+	f := h.search("alp")
+	if len(f.Cards) != 1 || f.Cards[0].ID != "new" || f.Cards[0].Summary != "sum " || !slices.Equal(f.Cards[0].Keywords, []string{"alpha", "be ta"}) {
+		t.Errorf("got %+v", f.Cards)
+	}
+}
+
+func TestExcerpt(t *testing.T) {
+	facts := transcript.Facts{Prompts: []string{"Fix the LOGIN page", "add a login test", "thanks\x1b\nbye"}}
+	for words, want := range map[string]string{
+		"": "thanks  bye", "login": "add a login test", "page login": "", "other": "thanks  bye", "bye": "thanks  bye", // the first prompt is the title
+	} {
+		if got := excerpt(facts, words); got != want {
+			t.Errorf("%q: got %q, want %q", words, got, want)
+		}
+	}
+	far := transcript.Facts{AITitle: "t", Prompts: []string{strings.Repeat("É", 100) + " needle and more"}}
+	for _, words := range []string{"more NEEDLE", "needle more"} {
+		if got := excerpt(far, words); got != "…"+strings.Repeat("É", 29)+" needle and more" {
+			t.Errorf("got %q", got)
+		}
+	}
+	if got := excerpt(transcript.Facts{}, "x"); got != "" {
+		t.Errorf("got %q", got)
+	}
+	if got := excerpt(transcript.Facts{AITitle: "t", Prompts: []string{strings.Repeat("é", 9000)}}, ""); got != strings.Repeat("é", excerptLength) {
+		t.Errorf("%d bytes", len(got))
 	}
 }
 
@@ -131,7 +168,10 @@ func TestPastIsLimited(t *testing.T) {
 	for i := range pastLimit + 1 {
 		h.session(fmt.Sprintf("s%d", i), 1, h.dir)
 	}
-	if p := h.past(""); len(p.Cards) != pastLimit || !p.More[session.ColumnDone] || p.More[session.ColumnArchived] {
+	if p := h.past(); len(p.Cards) != pastLimit || !p.More[session.ColumnDone] || p.More[session.ColumnArchived] {
 		t.Errorf("got %d cards, more: %v", len(p.Cards), p.More)
+	}
+	if f := h.search("ask"); len(f.Cards) != pastLimit || !f.More {
+		t.Errorf("found %d cards, more: %v", len(f.Cards), f.More)
 	}
 }

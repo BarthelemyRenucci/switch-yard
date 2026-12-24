@@ -39,7 +39,7 @@ source <(sy completion bash)
 2. Do the same in other projects, or press `C-x C-f` for another session in the same one.
 3. The bar at the bottom says when a session waits for you. Press `C-x b` for the board, then `RET` to join it.
 4. Press `C-x k` when the work is done: after a confirmation, the session ends and goes to the archive. Press `C-x C-c`, or close the terminal, to leave it running.
-5. Weeks later, press `C-s` on the board, or run `sy find`, and take it up where you left it.
+5. Weeks later, press `C-s` on the board: a list shows each session on the whole width, with its summary and keywords, or else a prompt. Type a few words, then press `RET` to take it up where you left it. `sy find` searches from a shell.
 
 ![The board, over a session](docs/board.png)
 
@@ -54,6 +54,7 @@ The bar on the left has the color of the account, and the dot that of the reposi
 | `sy board` | Open the board |
 | `sy find login redirect` | Search past sessions |
 | `sy resume <id>` | Resume a session |
+| `sy attach <id>` | Show a background session of Claude Code |
 | `sy summarize` | Summarize past sessions, after telling how many calls it takes |
 | `sy summarize -auto on` | Summarize sessions some ten minutes after they end, while a board is open |
 
@@ -84,7 +85,7 @@ On the board:
 - Its index is `switch-yard/index.db` in `$XDG_DATA_HOME`, or else in `~/.local/share`, readable by you only. It holds your prompts. Deleting it loses the archive, the summaries and their settings, and the sessions whose transcript Claude Code has deleted; the rest is rebuilt.
 - A session is resumed with the account that opened it. If that account is unknown, `sy` asks.
 - Summaries are off until you ask for them. The extract of a session, at most a few pages, is sent with the account of that session. Do not change the default login (`cswap switch`) while summaries are made: a call that starts at that moment may use the new one. `sy` cannot prevent it, but notices it and stops. An account above 80 % of its quota is left alone; change that with `sy summarize -max-usage 50`.
-- Sessions started outside `sy` are on the board, but only their own terminal can show them.
+- Sessions started outside `sy` are on the board, but only their own terminal can show them. `sy attach <id>` shows those that run in the background of Claude Code; `RET` gives their ID.
 - The session registry and the transcripts of Claude Code are not a public interface. An update may break `sy`: run `sy doctor` first.
 
 ## Develop

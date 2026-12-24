@@ -64,7 +64,7 @@ func TestReadAllFields(t *testing.T) {
 	f.process(10, "S", "555")
 	f.entry(0, "10.json", `{"pid":10,"procStart":"555","sessionId":"abc","cwd":"/work/démo app",
 		"name":"Fix login","status":"waiting","waitingFor":"permission prompt","startedAt":1700000000123,"statusUpdatedAt":1700000005000,
-		"kind":"interactive","entrypoint":"cli",
+		"kind":"interactive","entrypoint":"cli","jobId":"j",
 		"futureField":{"nested":[1]}}`)
 
 	got, err := f.read()
@@ -73,7 +73,7 @@ func TestReadAllFields(t *testing.T) {
 	}
 	want := session.Live{PID: 10, ID: "abc", CWD: "/work/démo app", Name: "Fix login",
 		Status: session.StatusWaiting, WaitingFor: "permission prompt",
-		Kind: "interactive", Entrypoint: "cli", StartedAt: time.UnixMilli(1700000000123),
+		Kind: "interactive", Job: "j", Entrypoint: "cli", StartedAt: time.UnixMilli(1700000000123),
 		StatusSince: time.UnixMilli(1700000005000), ConfigDir: f.dirs[0]}
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("got %+v, want %+v", got, want)

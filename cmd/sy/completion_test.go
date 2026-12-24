@@ -32,7 +32,7 @@ func TestBashCompletion(t *testing.T) {
 	}
 	load := script(t, "bash")
 	for line, want := range map[string]string{
-		"sy ":                      "-a board completion doctor find help index resume summarize",
+		"sy ":                      "-a attach board completion doctor find help index resume summarize",
 		"sy bo":                    "board",
 		"sy summarize -":           "-auto -max-usage -n",
 		"sy summarize -a":          "-auto",

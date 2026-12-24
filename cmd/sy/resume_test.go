@@ -305,17 +305,15 @@ func TestResumeFromThePopup(t *testing.T) {
 	w.eventually("board", func() bool { return strings.Contains(w.screen(term), "DONE 2") })
 	w.outer("send-keys", "-t", term, "C-s")
 	w.outer("send-keys", "-t", term, "-l", "gone")
-	w.eventually("found", func() bool {
-		s := w.screen(term)
-		return strings.Contains(s, "ask gone") && !strings.Contains(s, "ask old")
+	w.eventually("found", func() bool { // the mark tells the result from the words
+		return strings.Contains(w.screen(term), "█ ask gone")
 	})
 	w.outer("send-keys", "-t", term, "Enter")
 	w.eventually("reason", func() bool { return strings.Contains(w.screen(term), "no longer exists") })
 	w.outer("send-keys", "-t", term, "C-g", "C-s")
 	w.outer("send-keys", "-t", term, "-l", "ask old")
-	w.eventually("found", func() bool {
-		s := w.screen(term)
-		return strings.Contains(s, "ask old") && !strings.Contains(s, "ask gone")
+	w.eventually("found", func() bool { // the mark tells the result from the words
+		return strings.Contains(w.screen(term), "█ ask old")
 	})
 	w.outer("send-keys", "-t", term, "Enter")
 	w.started(3)

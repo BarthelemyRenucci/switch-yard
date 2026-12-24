@@ -51,7 +51,7 @@ func TestSummary(t *testing.T) {
 				t.Errorf("%s: %q finds %q", when, q, got)
 			}
 		}
-		if v, err := s.Get(ctx, "a"); err != nil || v.Summary != "Repaired the œuvre" {
+		if v, err := s.Get(ctx, "a"); err != nil || v.Summary != "Repaired the œuvre" || len(v.Keywords) != 2 || v.Keywords[1] != "single sign-on" {
 			t.Errorf("%s: got %+v, %v", when, v, err)
 		}
 	}

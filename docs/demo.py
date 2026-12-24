@@ -50,6 +50,10 @@ PAST = {
     "upgrade": (1, "shop", "node-24", "Upgrade to Node 24", 33, 91, "", True),
 }
 
+KEYWORDS = {"ci": ["GitHub Actions", "cache", "test shards", "build time"], "docs": ["onboarding", "contributors", "setup", "pull request"],
+            "invoices": ["invoices", "rounding", "cents", "currency"]}
+PROMPTS = {"darkmode": "follow the theme of the system, with a switch to override it", "upgrade": "move the shop to Node 24 and fix what breaks"}
+
 
 def directory(account):
     """Where claude-swap keeps the configuration of an account."""
@@ -63,7 +67,7 @@ def claude(account, args):
     if "-p" in args:  # sy summarize
         given = sys.stdin.read()
         text = next(p[6] for p in PAST.values() if p[3] in given)
-        print(json.dumps({"structured_output": {"summary": text, "keywords": ["one", "two", "three"]}}))
+        print(json.dumps({"structured_output": {"summary": text, "keywords": KEYWORDS[next(k for k, p in PAST.items() if p[3] in given)]}}))
         return
     name = args[-1]
     if name in PAST:
@@ -190,7 +194,7 @@ class Stage:
             at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 86400 * days))
             cwd = f"{self.home}/{repo}"
             os.makedirs(cwd, exist_ok=True)
-            entries = [{"type": "user", "cwd": cwd, "gitBranch": branch, "timestamp": at, "message": {"content": title}},
+            entries = [{"type": "user", "cwd": cwd, "gitBranch": branch, "timestamp": at, "message": {"content": PROMPTS.get(name, title)}},
                        {"type": "session-owner", "accountUuid": ACCOUNTS[account][1]}, {"type": "ai-title", "aiTitle": title}]
             if pr:
                 entries.append({"type": "pr-link", "prUrl": f"https://example.com/{repo}/pull/{pr}", "prNumber": pr, "prRepository": repo})
@@ -247,7 +251,7 @@ class Stage:
         self.press("C-x", "b", caption=("C-x b", "Back to the board"), wait=1.2)
         self.press("C-f", caption=("C-f", "Done sessions, with their summary"), wait=5.6)
         self.press("a", caption=("a", "Archive one"), wait=2.0)
-        self.press("C-s", caption=("C-s", "Search everything, even the archive"), wait=0.3)
+        self.press("C-s", caption=("C-s", "Search everything, even the archive"), wait=2.8)
         self.type("rounding", wait=2.6)
         self.press("Enter", caption=("RET", "Resume it, with its own account and directory"), wait=3.5)
 

@@ -83,7 +83,8 @@ type Session struct {
 	Repo     string
 	Facts    transcript.Facts
 	Archived bool   // set by Archive only
-	Summary  string // set by SetSummary only; may describe an earlier state
+	Summary  string // set by SetSummary only, like Keywords; may describe an earlier state
+	Keywords []string
 }
 
 // Store is an open index.
@@ -294,7 +295,7 @@ func (s *Store) Facts(ctx context.Context, id string) (transcript.Facts, error) 
 	return facts, nil
 }
 
-const columns = `SELECT s.id, s.path, s.inode, s.read, s.parser, s.revision, s.repo, s.facts, k.archived_at IS NOT NULL, ifnull(k.summary, '')
+const columns = `SELECT s.id, s.path, s.inode, s.read, s.parser, s.revision, s.repo, s.facts, k.archived_at IS NOT NULL, ifnull(k.summary, ''), ifnull(k.keywords, '')
 	FROM sessions s LEFT JOIN kept k ON k.session_id = s.id `
 
 // Scope restricts a search to one side of the archive.
@@ -381,13 +382,17 @@ func (s *Store) query(ctx context.Context, query string, args ...any) ([]Session
 		var v Session
 		var inode int64
 		var facts []byte
-		if err := rows.Scan(&v.ID, &v.Path, &inode, &v.Read, &v.Parser, &v.Revision, &v.Repo, &facts, &v.Archived, &v.Summary); err != nil {
+		var keywords string
+		if err := rows.Scan(&v.ID, &v.Path, &inode, &v.Read, &v.Parser, &v.Revision, &v.Repo, &facts, &v.Archived, &v.Summary, &keywords); err != nil {
 			return fail(err)
 		}
 		if json.Unmarshal(facts, &v.Facts) != nil {
 			continue // one damaged session must not hide the others
 		}
 		v.Inode = uint64(inode)
+		if keywords != "" {
+			v.Keywords = strings.Split(keywords, "\n")
+		}
 		all = append(all, v)
 	}
 	if err := rows.Err(); err != nil {

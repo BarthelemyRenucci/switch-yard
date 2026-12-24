@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/BarthelemyRenucci/switch-yard/internal/account"
 	"github.com/BarthelemyRenucci/switch-yard/internal/board"
@@ -17,33 +21,27 @@ import (
 )
 
 const (
-	recent    = 7 * 24 * time.Hour // how long a session stays among the done ones
-	pastLimit = 50                 // cards per column: beyond, searching is faster than scrolling
+	recent        = 7 * 24 * time.Hour // how long a session stays among the done ones
+	pastLimit     = 50                 // cards per column: beyond, searching is faster than scrolling
+	excerptLength = 500                // characters, more than a line can show
+	excerptBefore = 30
 )
 
-// Past updates the index and returns the sessions that match words. Without
-// words, it returns the recent ones and the archive. live holds the IDs of the
-// live sessions whose pull requests are wanted.
-func Past(ctx context.Context, files layout.Layout, words string, live []string) board.Past {
-	s, err := store.Open(ctx, files.Index())
+// Past updates the index and returns the recent sessions and the archive. live
+// holds the IDs of the live sessions whose pull requests are wanted.
+func Past(ctx context.Context, files layout.Layout, live []string) board.Past {
+	h, err := openHistory(ctx, files)
 	if err != nil {
 		return board.Past{Err: err}
 	}
-	defer s.Close()
-	_, updateErr := index.Update(ctx, s, files.Projects())
-	accounts, accountsErr := account.Load(files.SwapAccounts())
+	defer h.Close()
+	found, doneErr := h.Find(ctx, store.Query{Scope: store.NotArchived, Since: time.Now().Add(-recent), Limit: pastLimit + 1})
+	archived, archivedErr := h.Find(ctx, store.Query{Scope: store.Archived, Limit: pastLimit + 1})
 
-	done := store.Query{Words: words, Scope: store.NotArchived, Limit: pastLimit + 1}
-	if words == "" {
-		done.Since = time.Now().Add(-recent)
-	}
-	found, doneErr := s.Find(ctx, done)
-	archived, archivedErr := s.Find(ctx, store.Query{Words: words, Scope: store.Archived, Limit: pastLimit + 1})
-
-	past := board.Past{PRs: map[string][]int{}, More: map[session.Column]bool{}, Err: errors.Join(updateErr, accountsErr, doneErr, archivedErr)}
+	past := board.Past{PRs: map[string][]int{}, More: map[session.Column]bool{}, Err: errors.Join(h.problems, doneErr, archivedErr)}
 	for _, sessions := range [][]store.Session{found, archived} {
 		for i, v := range sessions {
-			c := endedCard(v, accounts)
+			c := endedCard(v, h.accounts)
 			if i == pastLimit {
 				past.More[c.Column] = true
 				break
@@ -52,11 +50,92 @@ func Past(ctx context.Context, files layout.Layout, words string, live []string)
 		}
 	}
 	for _, id := range live {
-		if facts, err := s.Facts(ctx, id); err == nil { // a new session is not indexed yet
+		if facts, err := h.Facts(ctx, id); err == nil { // a new session is not indexed yet
 			past.PRs[id] = numbers(facts.PRs)
 		}
 	}
 	return past
+}
+
+// Search updates the index and returns the sessions that match words, however
+// old, or the most recent ones without words.
+func Search(ctx context.Context, files layout.Layout, words string) board.Found {
+	h, err := openHistory(ctx, files)
+	if err != nil {
+		return board.Found{Err: err}
+	}
+	defer h.Close()
+	sessions, err := h.Find(ctx, store.Query{Words: words, Limit: pastLimit + 1})
+	found := board.Found{More: len(sessions) > pastLimit, Err: errors.Join(h.problems, err)}
+	for _, v := range sessions[:min(len(sessions), pastLimit)] {
+		c := endedCard(v, h.accounts)
+		c.Excerpt = excerpt(v.Facts, words)
+		for _, k := range v.Keywords {
+			c.Keywords = append(c.Keywords, text.Clean(k))
+		}
+		found.Cards = append(found.Cards, c)
+	}
+	return found
+}
+
+// history is the index, up to date, and what goes with it.
+type history struct {
+	*store.Store
+	accounts account.List
+	problems error // the index can be searched all the same
+}
+
+func openHistory(ctx context.Context, files layout.Layout) (history, error) {
+	s, err := store.Open(ctx, files.Index())
+	if err != nil {
+		return history{}, err
+	}
+	_, updateErr := index.Update(ctx, s, files.Projects())
+	accounts, accountsErr := account.Load(files.SwapAccounts())
+	return history{s, accounts, errors.Join(updateErr, accountsErr)}, nil
+}
+
+// excerpt returns the last prompt that contains all the words, from a little
+// before the first of them, or else the last prompt. It is empty when it would
+// only repeat the title.
+func excerpt(facts transcript.Facts, words string) string {
+	if len(facts.Prompts) == 0 {
+		return ""
+	}
+	chosen, start := facts.Prompts[len(facts.Prompts)-1], 0
+	wanted := strings.Fields(strings.Map(unicode.ToLower, words))
+	for _, p := range slices.Backward(facts.Prompts) {
+		if at, ok := locateWords(p, wanted); ok {
+			chosen, start = p, at
+			break
+		}
+	}
+	if chosen == facts.Title() {
+		return ""
+	}
+	runes, before := []rune(chosen), ""
+	if start > excerptBefore {
+		runes, before = runes[start-excerptBefore:], "…"
+	}
+	return before + text.Clean(string(runes[:min(len(runes), excerptLength)]))
+}
+
+// locateWords returns how many characters come before the first of the words,
+// if s contains them all.
+func locateWords(s string, wanted []string) (at int, ok bool) {
+	lower := strings.Map(unicode.ToLower, s) // character by character, to keep the count
+	first := len(lower)
+	for _, w := range wanted {
+		i := strings.Index(lower, w)
+		if i < 0 {
+			return 0, false
+		}
+		first = min(first, i)
+	}
+	if len(wanted) == 0 {
+		first = 0
+	}
+	return utf8.RuneCountInString(lower[:first]), true
 }
 
 func endedCard(v store.Session, accounts account.List) board.Card {

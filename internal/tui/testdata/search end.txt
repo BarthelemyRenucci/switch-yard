@@ -1,0 +1,16 @@
+Search: log█                                                                                                         4/4
+
+┃ title done                                                                                             done · 2d · #42
+┃ ● app   2 b@example.com   main                                                                                        
+┃ > please log this                                                                                                     
+
+┃ title gone                                                                         done · directory is gone · 2d · #42
+┃ ● app   2 b@example.com   main                                                                                        
+┃ > please log this                                                                                                     
+
+█ title shelved                                                                                      archived · 2d · #42
+█ ● app   2 b@example.com   main                                                                                        
+█ A summary that takes some room. A summary that takes some room. A summary that takes some room. A summary that takes  
+█ some room. A summary that takes some room. A summary that takes some room. A summary that takes some room. A summary… 
+█ alpha · beta · 日本語                                                                                                 
+RET open  C-n/C-p move  C-g back to the board

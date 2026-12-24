@@ -45,6 +45,8 @@ type driver struct {
 	quit   bool
 
 	past     []board.Card
+	reads    int // of the past
+	found    []board.Card
 	searched []string
 	archived []string
 	failure  error   // of Archive
@@ -55,9 +57,13 @@ type driver struct {
 func newDriver(t *testing.T, current int, cards ...board.Card) *driver {
 	d := &driver{t: t}
 	d.m = New(Actions{
-		Past: func(words string, _ []string) board.Past {
-			d.searched = append(d.searched, words)
+		Past: func([]string) board.Past {
+			d.reads++
 			return board.Past{Cards: d.past}
+		},
+		Search: func(words string) board.Found {
+			d.searched = append(d.searched, words)
+			return board.Found{Cards: d.found}
 		},
 		Open: func(c board.Card) tea.Cmd {
 			return func() tea.Msg {
@@ -336,44 +342,6 @@ func TestClose(t *testing.T) {
 	}
 }
 
-func TestFilter(t *testing.T) {
-	other := card(3, idle, "Écrire la doc")
-	other.Repo, other.Branch, other.Account = "site", "quick", &account.Account{Number: 2, Email: "b@example.com"}
-	cards := []board.Card{card(1, running, "Fix login"), card(2, running, "Add login test"), other}
-	visible := func(d *driver) (n int) {
-		for _, c := range board.Columns {
-			n += len(d.m.cards(c))
-		}
-		return n
-	}
-	for filter, want := range map[string]int{"login": 2, "LOGIN test": 1, "site": 1, "quick": 1, "b@ex": 1, "écrire": 1, "zzz": 0, "  ": 3} {
-		d := newDriver(t, 0, cards...).press("C-s").press(strings.Split(filter, "")...)
-		if got := visible(d); got != want || d.quit {
-			t.Errorf("%q: %d cards, want %d", filter, got, want)
-		}
-	}
-
-	d := newDriver(t, 0, cards...).press("C-s", "s", "i", "t")
-	d.selects(3)
-	d.show(cards...) // a refresh keeps the filter
-	if visible(d) != 1 || !strings.Contains(d.m.render(), "Search: sit") {
-		t.Errorf("got\n%s", d.m.render())
-	}
-	d.press("x", "backspace").selects(3)
-	d.send(tea.PasteMsg{Content: "e\x1b"})
-	if !strings.Contains(d.m.render(), "Search: site ") {
-		t.Errorf("paste: got\n%s", d.m.render())
-	}
-	d.press("backspace")
-	if d.press("C-g"); d.quit || visible(d) != 3 {
-		t.Error("the first C-g must only leave the search")
-	}
-	d.selects(3)
-	if d.press("C-s", "a", "d", "d", "enter"); len(d.joined) != 1 || d.joined[0] != 2 {
-		t.Errorf("joined %v, want 2", d.joined)
-	}
-}
-
 func TestRefreshGoesOn(t *testing.T) {
 	live, past := 0, 0
 	m := New(Actions{
@@ -381,7 +349,7 @@ func TestRefreshGoesOn(t *testing.T) {
 			live++
 			return board.Snapshot{Cards: []board.Card{{ID: "x", PID: 1}}, Running: map[string]bool{"x": true}}
 		},
-		Past: func(_ string, ids []string) board.Past {
+		Past: func(ids []string) board.Past {
 			if past++; past > 1 && !slices.Equal(ids, []string{"x"}) {
 				t.Errorf("asked for the pull requests of %q", ids)
 			}
@@ -437,14 +405,14 @@ func TestRunningSessionIsNotEnded(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 	// When it ends, the past is read again at once.
-	d.searched = nil
+	d.reads = 0
 	next, cmd := d.m.Update(liveMsg(board.Snapshot{Running: map[string]bool{}}))
 	d.m = next.(Model)
 	batch, ok := cmd().(tea.BatchMsg)
 	if !ok || len(batch) != 2 {
 		t.Fatal("want a tick and a reading of the past")
 	}
-	if batch[1](); len(d.searched) != 1 {
+	if batch[1](); d.reads != 1 {
 		t.Error("the past was not read")
 	}
 }
@@ -471,53 +439,8 @@ func TestArchive(t *testing.T) {
 		t.Errorf("got %q, want %q", d.archived, want)
 	}
 	// While searching, it is a letter.
-	if d.press("C-s", "a"); len(d.archived) != 3 || d.m.filter != "a" {
-		t.Errorf("archived %q, filter %q", d.archived, d.m.filter)
-	}
-}
-
-func TestSearchAsksTheIndex(t *testing.T) {
-	d := newDriver(t, 0, card(1, idle, "live"))
-	d.showPast(ended("a", false))
-	d.past = []board.Card{ended("found", true)}
-	d.searched = nil
-	d.press("C-s", "x", " ", "y", "backspace")
-	if want := []string{"x", "x", "x y", "x"}; !slices.Equal(d.searched, want) {
-		t.Errorf("asked %q, want %q", d.searched, want)
-	}
-	d.selectsKey("found")
-	if screen := ansi.Strip(d.m.render()); !strings.Contains(screen, "title found") {
-		t.Errorf("a search opens the archive:\n%s", screen)
-	}
-	// A late answer to an earlier search is ignored.
-	d.send(pastMsg{Past: board.Past{Cards: []board.Card{ended("late", false)}}, epoch: d.m.epoch - 1})
-	d.selectsKey("found")
-}
-
-// Until the index answers, the ended sessions are those of the previous search.
-func TestNothingOldOpensWhileSearching(t *testing.T) {
-	d := newDriver(t, 0)
-	d.showPast(ended("old", false))
-	d.send(tea.KeyPressMsg(tea.Key{Code: 's', Mod: tea.ModCtrl}))
-	d.send(tea.KeyPressMsg(tea.Key{Code: 'x', Text: "x"})) // the answer is on its way
-	if d.press("enter"); len(d.opened) > 0 || !strings.Contains(d.m.render(), "still searching") {
-		t.Errorf("opened %q", d.opened)
-	}
-	d.showPast(ended("new", false))
-	if d.press("enter"); !slices.Equal(d.opened, []string{"new"}) {
-		t.Errorf("opened %q", d.opened)
-	}
-}
-
-// The index knows the prompts of a live session too, unlike its card.
-func TestSearchFindsLiveSessionsThroughTheIndex(t *testing.T) {
-	found, other := card(1, idle, "live"), card(2, idle, "other")
-	found.ID, other.ID = "a", "b"
-	d := newDriver(t, 0, found, other)
-	d.past = []board.Card{ended("a", false)}
-	d.press("C-s", "z")
-	if got := d.m.cards(idle); len(got) != 1 || got[0].ID != "a" {
-		t.Errorf("got %+v", got)
+	if d.press("C-s", "a"); len(d.archived) != 3 || d.m.search.words != "a" {
+		t.Errorf("archived %q, words %q", d.archived, d.m.search.words)
 	}
 }
 
@@ -556,9 +479,9 @@ func TestOldRefreshDoesNotUndoArchiving(t *testing.T) {
 	before := d.m.epoch
 	d.press("C-f")
 	d.past = []board.Card{ended("a", true), ended("b", false)}
-	d.searched = nil
-	if d.press("a"); len(d.searched) != 1 {
-		t.Errorf("the past was read %d times, want once", len(d.searched))
+	d.reads = 0
+	if d.press("a"); d.reads != 1 {
+		t.Errorf("the past was read %d times, want once", d.reads)
 	}
 	d.send(pastMsg{Past: board.Past{Cards: []board.Card{ended("a", false), ended("b", false)}}, epoch: before})
 	if got := d.m.cards(session.ColumnArchived); len(got) != 1 {
@@ -647,6 +570,20 @@ func pastCards() []board.Card {
 	return []board.Card{ended("done", false), gone, ended("shelved", true)}
 }
 
+// searchable adds what only a search shows.
+func searchable(cards []board.Card) []board.Card {
+	all := slices.Clone(cards)
+	for i := range all {
+		all[i].Branch, all[i].Account = "main", &account.Account{Number: 2, Email: "b@example.com"}
+		all[i].Excerpt = "please log this"
+		if i == len(all)-1 {
+			all[i].Summary = strings.Repeat("A summary that takes some room. ", 12)
+			all[i].Keywords = []string{"alpha", "beta", "日本語"}
+		}
+	}
+	return all
+}
+
 func TestScreens(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -660,9 +597,11 @@ func TestScreens(t *testing.T) {
 		{"scrolled", 80, 24, screenCards(), []string{"C-f", "C-n", "C-n", "C-n", "C-n", "C-n"}, nil},
 		{"scrolled back", 80, 24, screenCards(), []string{"C-f", "C-n", "C-n", "C-n", "C-n", "C-p", "C-p"}, nil},
 		{"narrow", 40, 15, screenCards(), nil, nil},
-		{"search", 80, 12, screenCards(), []string{"C-s", "l", "o", "g"}, nil},
+		{"search", 80, 24, screenCards(), []string{"C-s"}, pastCards()},
+		{"search narrow", 40, 12, screenCards(), []string{"C-s", "l", "o", "g"}, pastCards()},
+		{"search without result", 80, 9, screenCards(), []string{"C-s", "z", "z"}, nil},
 		{"empty", 80, 6, nil, nil, nil},
-		{"search in the archive", 140, 12, screenCards(), []string{"C-s", "l", "o", "g"}, pastCards()},
+		{"search end", 120, 16, screenCards(), []string{"C-s", "l", "o", "g", "C-n", "C-n", "C-n"}, pastCards()},
 		{"all columns", 140, 12, screenCards(), []string{"C-f", "C-f", "C-f", "C-f"}, pastCards()},
 		{"done", 80, 12, screenCards(), []string{"C-f", "C-f", "C-f"}, pastCards()},
 		{"past only", 80, 8, nil, nil, pastCards()},
@@ -672,6 +611,7 @@ func TestScreens(t *testing.T) {
 			d := newDriver(t, 1, tt.cards...)
 			d.send(tea.WindowSizeMsg{Width: tt.width, Height: tt.height})
 			d.showPast(tt.past...)
+			d.found = searchable(tt.past)
 			d.press(tt.keys...)
 			got := ansi.Strip(d.m.render())
 			path := filepath.Join("testdata", tt.name+".txt")
@@ -693,29 +633,42 @@ func TestScreens(t *testing.T) {
 
 // Whatever the size, the screen fits and the selected card is on it.
 func TestEverySizeFits(t *testing.T) {
-	for width := 0; width <= 130; width += 7 {
-		for height := range 32 {
-			d := newDriver(t, 1, screenCards()...)
-			d.send(tea.WindowSizeMsg{Width: width, Height: height})
-			d.showPast(pastCards()...)
-			d.press("C-f", "C-n", "C-n", "C-n")
-			screen := d.m.render()
-			if screen == "" {
-				continue
-			}
-			lines := strings.Split(screen, "\n")
-			if len(lines) != height {
-				t.Fatalf("%dx%d: %d lines", width, height, len(lines))
-			}
-			for _, line := range lines {
-				if w := lipgloss.Width(line); w > width {
-					t.Fatalf("%dx%d: a line takes %d cells: %q", width, height, w, line)
+	for _, keys := range [][]string{
+		{"C-f", "C-n", "C-n", "C-n"}, {"C-s"}, {"C-s", "C-n", "C-n", "C-n"}, {"C-s", "l", "o", "g", "C-n", "C-n", "C-n"},
+	} {
+		t.Run(strings.Join(keys, " "), func(t *testing.T) {
+			t.Parallel()
+			for width := 0; width <= 130; width += 7 {
+				for height := range 32 {
+					fits(t, width, height, keys)
 				}
 			}
-			if !strings.Contains(screen, "█") {
-				t.Fatalf("%dx%d: the selection is not visible", width, height)
-			}
+		})
+	}
+}
+
+func fits(t *testing.T, width, height int, keys []string) {
+	t.Helper()
+	d := newDriver(t, 1, screenCards()...)
+	d.send(tea.WindowSizeMsg{Width: width, Height: height})
+	d.showPast(pastCards()...)
+	d.found = searchable(pastCards())
+	d.press(keys...)
+	screen := d.m.render()
+	if screen == "" {
+		return
+	}
+	lines := strings.Split(screen, "\n")
+	if len(lines) != height {
+		t.Fatalf("%dx%d: %d lines", width, height, len(lines))
+	}
+	for _, line := range lines {
+		if w := lipgloss.Width(line); w > width {
+			t.Fatalf("%dx%d: a line takes %d cells: %q", width, height, w, line)
 		}
+	}
+	if !strings.Contains(ansi.Strip(screen), "█ ") {
+		t.Fatalf("%dx%d: the selection is not visible", width, height)
 	}
 }
 

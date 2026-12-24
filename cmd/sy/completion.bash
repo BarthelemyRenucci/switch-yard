@@ -2,7 +2,7 @@ _sy() {
 	local IFS=$' \t\n'
 	local current=${COMP_WORDS[COMP_CWORD]} previous=${COMP_WORDS[COMP_CWORD-1]} words=
 	if ((COMP_CWORD == 1)); then
-		words='-a board completion doctor find help index resume summarize'
+		words='-a attach board completion doctor find help index resume summarize'
 	elif [[ ${COMP_WORDS[1]} == completion ]]; then
 		((COMP_CWORD == 2)) && words='bash zsh'
 	elif [[ ${COMP_WORDS[1]} == summarize ]]; then

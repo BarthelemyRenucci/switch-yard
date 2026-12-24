@@ -1,0 +1,12 @@
+Search: log█                         1/4
+
+█ (here) Fix login          running · 3m
+█ ● app   1 a@example.com               
+
+┃ title done             done · 2d · #42
+┃ ● app   2 b@example.com   main        
+┃ > please log this                     
+
+┃ title gone           done · directory…
+┃ ● app   2 b@example.com   main        
+RET open  C-n/C-p move  C-g back to the…

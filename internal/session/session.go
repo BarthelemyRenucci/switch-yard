@@ -35,12 +35,17 @@ type Live struct {
 	Status     Status
 	WaitingFor string // what the user must provide; set only while waiting
 	Kind       string // how the process runs, e.g. interactive, bg or daemon
+	Job        string // for bg, what claude attach takes
 	Entrypoint string // what started it, e.g. cli or sdk-cli
 	StartedAt  time.Time
 	// StatusSince is when Status last changed, or zero when unknown.
 	StatusSince time.Time
 	ConfigDir   string // configuration directory, which determines the login in use
 }
+
+// Background reports whether Claude Code runs the session in its own background,
+// without a terminal.
+func (l Live) Background() bool { return l.Kind == "bg" && l.Job != "" }
 
 // Automated reports whether no one is meant to interact with the session: a
 // script using `claude -p` or the SDK, or a Claude Code service process. The

@@ -4,7 +4,6 @@ package tui
 
 import (
 	"slices"
-	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -24,9 +23,10 @@ const (
 // Actions connects the board to the rest of sy.
 type Actions struct {
 	Live func() board.Snapshot
-	// Past returns the ended sessions that match words, and the pull requests of
-	// the live sessions with these IDs.
-	Past    func(words string, live []string) board.Past
+	// Past returns the ended sessions of the board, and the pull requests of the
+	// live sessions with these IDs.
+	Past    func(live []string) board.Past
+	Search  func(words string) board.Found
 	Open    func(board.Card) tea.Cmd             // joins or resumes, then sends Joined
 	Archive func(id string, archived bool) error // of an ended session
 }
@@ -43,25 +43,23 @@ type Model struct {
 	now   func() time.Time
 	after func(time.Duration, tea.Msg) tea.Cmd // sends a message later
 
-	live      board.Snapshot
-	past      board.Past
-	loaded    bool   // whether the live sessions were read once
-	current   string // key of the session the board was opened from, or empty
-	selected  string // key of a card
-	id        string // of the selected session, which outlives the key
-	lost      string // ID of the session to select again if it comes back soon
-	lostAt    time.Time
-	epoch     int  // changes when answers about the past become outdated
-	searching bool // whether the past does not follow the filter yet
-	column    int  // last position of the selection, in board.Columns
-	row       int
-	filtering bool
-	filter    string
-	message   string
-	first     []int // first visible row of each of board.Columns
-	slide     slide
-	width     int
-	height    int
+	live     board.Snapshot
+	past     board.Past
+	loaded   bool   // whether the live sessions were read once
+	current  string // key of the session the board was opened from, or empty
+	selected string // key of a card
+	id       string // of the selected session, which outlives the key
+	lost     string // ID of the session to select again if it comes back soon
+	lostAt   time.Time
+	epoch    int // changes when answers about the past become outdated
+	column   int // last position of the selection, in board.Columns
+	row      int
+	search   search
+	message  string
+	first    []int // first visible row of each of board.Columns
+	slide    slide
+	width    int
+	height   int
 }
 
 // New returns a board. current is the PID of the session it is opened from, or 0.
@@ -97,20 +95,23 @@ func (m Model) loadLive() tea.Cmd {
 }
 
 func (m Model) loadPast(planned bool) tea.Cmd {
-	words, epoch := strings.TrimSpace(m.filter), m.epoch
+	epoch := m.epoch
 	var live []string
 	for _, c := range m.live.Cards {
 		if c.ID != "" {
 			live = append(live, c.ID)
 		}
 	}
-	return func() tea.Msg { return pastMsg{m.do.Past(words, live), epoch, planned} }
+	return func() tea.Msg { return pastMsg{m.do.Past(live), epoch, planned} }
 }
 
 // Update implements tea.Model.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m, cmd := m.update(msg)
 	m.scroll()
+	if m.search.on {
+		m.followResults()
+	}
 	return m, tea.Batch(cmd, m.startSlide())
 }
 
@@ -130,7 +131,11 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		cmd := tea.Tick(refresh, func(time.Time) tea.Msg { return liveTickMsg{} })
 		for id := range before {
 			if !m.live.Running[id] { // it has ended: show it there without waiting
-				return m, tea.Batch(cmd, m.loadPast(false))
+				cmds := []tea.Cmd{cmd, m.loadPast(false)} // also for the selection of the board to follow it
+				if m.search.on {
+					cmds = append(cmds, m.loadFound(false))
+				}
+				return m, tea.Batch(cmds...)
 			}
 		}
 		return m, cmd
@@ -138,16 +143,22 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, m.loadLive()
 	case pastMsg:
 		if msg.epoch == m.epoch { // or else a newer answer is on its way
-			m.past, m.searching = msg.Past, false
+			m.past = msg.Past
 			if m.loaded { // the first selection is among the live sessions
 				m.keepSelection()
 			}
 		}
 		if msg.planned {
-			return m, tea.Tick(refreshPast, func(time.Time) tea.Msg { return pastTickMsg{} })
+			return m, tickPast()
 		}
+	case foundMsg:
+		m, cmd := m.answered(msg)
+		if msg.planned {
+			cmd = tea.Batch(cmd, tickPast())
+		}
+		return m, cmd
 	case pastTickMsg:
-		return m, m.loadPast(true)
+		return m, m.refreshEnded()
 	case slideMsg:
 		return m, m.advanceSlide(msg)
 	case archivedMsg:
@@ -159,8 +170,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 	case tea.PasteMsg:
-		if m.filtering {
-			return m.search(m.filter + msg.Content)
+		if m.search.on {
+			return m.lookFor(m.search.words + msg.Content)
 		}
 	case tea.KeyPressMsg:
 		return m.press(msg)
@@ -168,17 +179,26 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	return m, nil
 }
 
+func tickPast() tea.Cmd {
+	return tea.Tick(refreshPast, func(time.Time) tea.Msg { return pastTickMsg{} })
+}
+
+// refreshEnded reads again the ended sessions that are on the screen.
+func (m Model) refreshEnded() tea.Cmd {
+	if m.search.on {
+		return m.loadFound(true)
+	}
+	return m.loadPast(true)
+}
+
 func (m Model) press(key tea.KeyPressMsg) (Model, tea.Cmd) {
-	m.message, m.lost = "", ""
+	m.message, m.lost, m.search.opening = "", "", ""
+	if m.search.on {
+		return m.pressInSearch(key)
+	}
 	switch key.String() {
-	case "ctrl+c":
+	case "ctrl+c", "ctrl+g", "esc":
 		return m, tea.Quit
-	case "ctrl+g", "esc":
-		if !m.filtering {
-			return m, tea.Quit
-		}
-		m.filtering = false
-		return m.search("")
 	case "ctrl+n", "down":
 		m.moveRow(1)
 	case "ctrl+p", "up":
@@ -188,34 +208,39 @@ func (m Model) press(key tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "ctrl+b", "left":
 		m.moveColumn(-1)
 	case "ctrl+s":
-		m.filtering = true
+		return m.openSearch()
 	case "enter":
 		return m.joinSelected()
-	case "backspace":
-		if runes := []rune(m.filter); m.filtering && len(runes) > 0 {
-			return m.search(string(runes[:len(runes)-1]))
-		}
-	default:
-		switch {
-		case m.filtering && key.Text != "":
-			return m.search(m.filter + key.Text)
-		case key.Text == "q":
-			return m, tea.Quit
-		case key.Text == "a":
-			return m.archive()
-		}
+	case "q":
+		return m, tea.Quit
+	case "a":
+		return m.archive()
 	}
 	return m, nil
 }
 
-// search changes the filter. The live sessions follow at once, the others when
-// the index has answered.
-func (m Model) search(filter string) (Model, tea.Cmd) {
-	m.filter = filter
-	m.epoch++
-	m.searching = true
-	m.keepSelection()
-	return m, m.loadPast(false)
+func (m Model) pressInSearch(key tea.KeyPressMsg) (Model, tea.Cmd) {
+	switch key.String() {
+	case "ctrl+c":
+		return m, tea.Quit
+	case "ctrl+g", "esc":
+		return m.closeSearch()
+	case "ctrl+n", "down":
+		m.moveResult(1)
+	case "ctrl+p", "up":
+		m.moveResult(-1)
+	case "enter":
+		return m.joinSelected()
+	case "backspace":
+		if runes := []rune(m.search.words); len(runes) > 0 {
+			return m.lookFor(string(runes[:len(runes)-1]))
+		}
+	default:
+		if key.Text != "" {
+			return m.lookFor(m.search.words + key.Text)
+		}
+	}
+	return m, nil
 }
 
 // archive moves the selected session in or out of the archive.
@@ -254,6 +279,14 @@ func (m Model) archived(msg archivedMsg) (Model, tea.Cmd) {
 
 // selection returns the selected card.
 func (m Model) selection() (board.Card, bool) {
+	if m.search.on {
+		for _, c := range m.results() {
+			if c.Key() == m.search.selected {
+				return c, true
+			}
+		}
+		return board.Card{}, false
+	}
 	for _, column := range board.Columns {
 		for _, c := range m.cards(column) {
 			if c.Key() == m.selected {
@@ -267,13 +300,16 @@ func (m Model) selection() (board.Card, bool) {
 func (m Model) joinSelected() (Model, tea.Cmd) {
 	c, ok := m.selection()
 	switch {
-	case !ok:
+	case !ok || !m.loaded: // nothing is shown yet
 		return m, nil
-	case c.Ended() && m.searching:
-		m.message = "still searching, try again"
+	case c.Ended() && m.search.on && m.search.pending:
+		m.search.opening = c.Key()
 		return m, nil
 	case c.Ended():
 		return m, m.do.Open(c)
+	case c.Job != "":
+		m.message = "in the background: sy attach " + c.Job + " shows it"
+		return m, nil
 	case c.External:
 		m.message = "started outside sy: switch to its terminal"
 		return m, nil
@@ -284,43 +320,36 @@ func (m Model) joinSelected() (Model, tea.Cmd) {
 	return m, m.do.Open(c)
 }
 
-// cards returns the visible cards of a column.
+// cards returns the cards of a column.
 func (m Model) cards(column session.Column) []board.Card {
 	var cards []board.Card
 	for _, c := range m.live.Cards {
-		if c.Column == column && m.matches(c) {
+		if c.Column == column {
 			c.PRs = m.past.PRs[c.ID]
 			cards = append(cards, c)
 		}
 	}
-	for _, c := range m.past.Cards { // the index has applied the filter
-		if c.Column == column && !m.live.Running[c.ID] {
-			if _, ok := m.live.Elsewhere[c.ID]; ok {
-				c.Detail = "maybe in a container"
-			}
+	for _, c := range m.ended(m.past.Cards) {
+		if c.Column == column {
 			cards = append(cards, c)
 		}
 	}
 	return cards
 }
 
-// matches reports whether a live card contains every word of the filter, or was
-// found by the index, which also knows the prompts.
-func (m Model) matches(c board.Card) bool {
-	if m.filter == "" {
-		return true // spares the cost of the comparison
-	}
-	fields := []string{c.Title, c.Repo, c.Branch, c.Detail}
-	if c.Account != nil {
-		fields = append(fields, c.Account.Email)
-	}
-	content := strings.ToLower(strings.Join(fields, "\n"))
-	for word := range strings.FieldsSeq(strings.ToLower(m.filter)) {
-		if !strings.Contains(content, word) {
-			return !m.searching && c.ID != "" && slices.ContainsFunc(m.past.Cards, func(p board.Card) bool { return p.ID == c.ID })
+// ended leaves out the sessions that run again.
+func (m Model) ended(past []board.Card) []board.Card {
+	var cards []board.Card
+	for _, c := range past {
+		if m.live.Running[c.ID] {
+			continue
 		}
+		if _, ok := m.live.Elsewhere[c.ID]; ok {
+			c.Detail = "maybe in a container"
+		}
+		cards = append(cards, c)
 	}
-	return true
+	return cards
 }
 
 // selectFirst selects the first other session that waits, as the most likely

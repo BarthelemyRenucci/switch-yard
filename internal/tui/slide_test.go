@@ -131,7 +131,7 @@ func TestSkip(t *testing.T) {
 // The other tests replace the timer.
 func TestSlideTimer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		m := New(Actions{Past: func(string, []string) board.Past { return board.Past{} }}, 1)
+		m := New(Actions{Past: func([]string) board.Past { return board.Past{} }}, 1)
 		next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
 		began := time.Now()
 		next, cmd := next.Update(liveMsg(board.Snapshot{Cards: []board.Card{card(1, running, long)}}))

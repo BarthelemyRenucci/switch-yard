@@ -1,0 +1,9 @@
+Search: zz█                                                                     
+
+No session found.
+
+
+
+
+
+RET open  C-n/C-p move  C-g back to the board

@@ -43,11 +43,15 @@ func New(dir string, env []string, account string, claudeArgs []string) (Request
 	argv := append([]string{cswap, "run", account, "--"}, claudeArgs...)
 	// claude-swap leaves them when the account is the default login. The session
 	// would then use them instead of the account that was asked for.
-	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+	return Request{Dir: dir, Argv: argv, Env: WithoutCredentials(env)}, nil
+}
+
+// WithoutCredentials returns env without the variables that replace the login.
+func WithoutCredentials(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
 		return slices.Contains(credentialVars, name)
 	})
-	return Request{Dir: dir, Argv: argv, Env: env}, nil
 }
 
 // credentialVars take precedence over the login of Claude Code.

@@ -1,5 +1,6 @@
 _sy() {
 	local -a commands=(
+		'attach:show a background session of Claude Code'
 		'board:show the sessions, open or resume one'
 		'completion:print the completion script of a shell'
 		'doctor:check the setup and list live sessions'

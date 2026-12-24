@@ -116,7 +116,8 @@ func joinError(err error) error {
 func runBoard(ctx context.Context, files layout.Layout, server tmux.Server, current int, open func(board.Card) tea.Cmd) error {
 	do := tui.Actions{
 		Live:    func() board.Snapshot { return feed.Live(ctx, files, server, procRoot) },
-		Past:    func(words string, live []string) board.Past { return feed.Past(ctx, files, words, live) },
+		Past:    func(live []string) board.Past { return feed.Past(ctx, files, live) },
+		Search:  func(words string) board.Found { return feed.Search(ctx, files, words) },
 		Open:    open,
 		Archive: func(id string, archived bool) error { return archive(ctx, files, id, archived) },
 	}

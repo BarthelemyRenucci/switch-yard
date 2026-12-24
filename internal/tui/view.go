@@ -43,6 +43,9 @@ func (m Model) render() string {
 	if !m.loaded || m.width < 4 || m.height < 3 {
 		return ""
 	}
+	if m.search.on {
+		return m.renderSearch()
+	}
 	shown := m.shown()
 	bodyHeight := m.bodyHeight()
 	width := m.width / len(shown)
@@ -89,20 +92,15 @@ func (m Model) summary() []string {
 	}
 	c, _ := m.selection()
 	lines := make([]string, summaryLines+1) // the first one stays blank
-	wrapped := strings.Split(ansi.Wrap(c.Summary, m.width, ""), "\n")
-	if len(wrapped) > summaryLines {
-		wrapped = wrapped[:summaryLines]
-		wrapped[summaryLines-1] = ansi.Truncate(wrapped[summaryLines-1], m.width-1, "") + "…"
-	}
-	copy(lines[1:], wrapped)
+	copy(lines[1:], wrap(c.Summary, m.width, summaryLines))
 	return lines
 }
 
 // shown returns the columns that fit on the screen, around the selected one. The
-// archive stays closed until the selection enters it or a search is on.
+// archive stays closed until the selection enters it.
 func (m Model) shown() []int {
 	count := len(board.Columns)
-	if m.column != count-1 && m.filter == "" {
+	if m.column != count-1 {
 		count--
 	}
 	fit := min(count, max(1, m.width/columnWidth))
@@ -163,10 +161,12 @@ func (m Model) footer() string {
 	switch {
 	case m.message != "":
 		return alert.Render(ansi.Truncate(text.Clean(m.message), m.width, "…"))
-	case m.filtering:
-		return ansi.Truncate("Search: "+text.Clean(m.filter)+"█", m.width, "…")
 	case m.live.Err != nil:
 		return alert.Render(ansi.Truncate("Some sessions could not be read. Run sy doctor.", m.width, "…"))
+	case m.search.on && m.search.found.Err != nil:
+		return alert.Render(ansi.Truncate("Search: "+text.Clean(m.search.found.Err.Error()), m.width, "…"))
+	case m.search.on:
+		return dim.Render(ansi.Truncate(searchHelp, m.width, "…"))
 	case m.past.Err != nil:
 		return alert.Render(ansi.Truncate("Past sessions: "+text.Clean(m.past.Err.Error()), m.width, "…"))
 	}
@@ -220,11 +220,6 @@ func (m Model) renderCard(c board.Card, width int) []string {
 		edgeStyle = style.Foreground(lipgloss.ANSIColor(theme.Account(c.Account.Number)))
 		accountText = fmt.Sprintf("%d %s", c.Account.Number, text.Clean(c.Account.Email))
 	}
-	title := m.title(c)
-	if c.Key() == m.slide.key {
-		title = skip(title, m.slide.offset)
-	}
-
 	inner := innerWidth(width)
 	branch := ""
 	if c.Branch != "" {
@@ -235,7 +230,7 @@ func (m Model) renderCard(c board.Card, width int) []string {
 	repo := shorten("● "+c.Repo, inner-branchWidth)
 	place := style.Foreground(lipgloss.ANSIColor(theme.Repo(c.Repo))).Render(repo)
 	rows := []string{
-		style.Bold(true).Render(fit(title, inner)),
+		style.Bold(true).Render(fit(m.slid(c), inner)),
 		place + style.Render(fit(branch, inner-lipgloss.Width(repo))),
 		edgeStyle.Render(fit(accountText, inner)),
 		style.Render(fit(state(c, m.now()), inner)),
@@ -266,7 +261,9 @@ func state(c board.Card, now time.Time) string {
 	if !c.Since.IsZero() {
 		parts = append(parts, age(now.Sub(c.Since)))
 	}
-	if c.External {
+	if c.Job != "" {
+		parts = append(parts, "background")
+	} else if c.External {
 		parts = append(parts, "external")
 	}
 	for _, n := range c.PRs {
