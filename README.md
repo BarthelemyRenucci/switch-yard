@@ -43,7 +43,7 @@ source <(sy completion bash)
 
 ![The board, over a session](docs/board.png)
 
-The bar on the left has the color of the account, and the dot that of the repository; two repositories may share one. The last line of a card says why the session waits, since when, and its pull request.
+The bar on the left has the color of the account, and the dot that of the repository; two repositories may share one. The last line of a card says why the session waits, since when, and its pull request. A title too long for its card scrolls when you select it.
 
 ## Use
 

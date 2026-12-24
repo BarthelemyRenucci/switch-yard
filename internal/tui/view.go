@@ -48,7 +48,7 @@ func (m Model) render() string {
 	width := m.width / len(shown)
 	columns := make([][]string, len(shown))
 	for i, column := range shown {
-		columns[i] = m.renderColumn(column, width-1, bodyHeight)
+		columns[i] = m.renderColumn(column, m.cardWidth(), bodyHeight)
 	}
 
 	lines := []string{m.header(shown, width)}
@@ -65,6 +65,12 @@ func (m Model) render() string {
 	lines = append(lines, m.summary()...)
 	return strings.Join(append(lines, m.footer()), "\n")
 }
+
+// cardWidth leaves a blank cell between the columns.
+func (m Model) cardWidth() int { return m.width/len(m.shown()) - 1 }
+
+// innerWidth is the width left to the text of a card by its edge.
+func innerWidth(cardWidth int) int { return max(0, cardWidth-2) }
 
 // bodyHeight is the height left to the cards by the header, the summary and the
 // footer. It does not depend on the selection, for the cards to stay in place.
@@ -214,15 +220,12 @@ func (m Model) renderCard(c board.Card, width int) []string {
 		edgeStyle = style.Foreground(lipgloss.ANSIColor(theme.Account(c.Account.Number)))
 		accountText = fmt.Sprintf("%d %s", c.Account.Number, text.Clean(c.Account.Email))
 	}
-	title := c.Title
-	if title == "" {
-		title = "untitled"
-	}
-	if c.Key() == m.current {
-		title = "(here) " + title
+	title := m.title(c)
+	if c.Key() == m.slide.key {
+		title = skip(title, m.slide.offset)
 	}
 
-	inner := max(0, width-lipgloss.Width(edge))
+	inner := innerWidth(width)
 	branch := ""
 	if c.Branch != "" {
 		branch = "  " + c.Branch
@@ -241,6 +244,17 @@ func (m Model) renderCard(c board.Card, width int) []string {
 		rows[i] = edgeStyle.Render(edge) + rows[i]
 	}
 	return rows
+}
+
+func (m Model) title(c board.Card) string {
+	title := c.Title
+	if title == "" {
+		title = "untitled"
+	}
+	if c.Key() == m.current {
+		title = "(here) " + title
+	}
+	return title
 }
 
 // state starts with what matters most, as a narrow column hides the end.

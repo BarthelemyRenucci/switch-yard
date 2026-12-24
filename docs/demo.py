@@ -42,7 +42,7 @@ LIVE = {  # repositories with distinct colors
 PAST = {
     "ci": (2, "platform", "faster-ci", "Speed up the CI", 1, 124,
            "The CI took 14 minutes because each job installed its dependencies again. They are now cached, and the tests run in four shards: it takes 5 minutes.", False),
-    "docs": (1, "guide", "main", "Onboarding guide", 3, 0,
+    "docs": (1, "guide", "main", "Onboarding guide for new contributors", 3, 0,
              "Wrote a guide for new contributors, from the setup to the first pull request. The section on deployment is still to do.", False),
     "invoices": (1, "shop", "fix/rounding", "Fix invoice rounding", 40, 87,
                  "Totals were off by one cent, because each line was rounded before the sum. Amounts are now kept in cents, with a test for each currency.", True),
@@ -245,7 +245,7 @@ class Stage:
         self.press("Enter", caption=("RET", "Join it"), wait=1.4)
         self.press("Enter", caption=("", "Answer, and Claude goes on"), wait=3.8)
         self.press("C-x", "b", caption=("C-x b", "Back to the board"), wait=1.2)
-        self.press("C-f", caption=("C-f", "Done sessions, with their summary"), wait=2.6)
+        self.press("C-f", caption=("C-f", "Done sessions, with their summary"), wait=5.6)
         self.press("a", caption=("a", "Archive one"), wait=2.0)
         self.press("C-s", caption=("C-s", "Search everything, even the archive"), wait=0.3)
         self.type("rounding", wait=2.6)
@@ -279,6 +279,7 @@ class Painter:
         from PIL import ImageFont
         root = "/usr/share/fonts/truetype/dejavu/"
         self.fonts = [ImageFont.truetype(root + f, size) for f in ("DejaVuSansMono.ttf", "DejaVuSansMono-Bold.ttf")]
+        self.name = ImageFont.truetype(root + "DejaVuSansMono-Bold.ttf", size + 6)
         self.sans = ImageFont.truetype(root + "DejaVuSans.ttf", size + 1)
         self.cw = round(self.fonts[0].getlength("M"))
         self.ch = round(size * 1.3)
@@ -356,6 +357,7 @@ class Painter:
                 draw.text((x + cw, middle), key, font=self.fonts[1], fill=(43, 29, 23), anchor="lm")
                 x += w + 4 * cw
             draw.text((x, middle), text, font=self.sans, fill=(255, 255, 255), anchor="lm")
+            draw.text((image.width - 2 * margin, middle), "switch-yard", font=self.name, fill=(43, 29, 23), anchor="rm")
         return image
 
 

@@ -47,7 +47,9 @@ type driver struct {
 	past     []board.Card
 	searched []string
 	archived []string
-	failure  error // of Archive
+	failure  error   // of Archive
+	timer    tea.Msg // the last one asked for by a title that moves
+	delay    time.Duration
 }
 
 func newDriver(t *testing.T, current int, cards ...board.Card) *driver {
@@ -73,6 +75,10 @@ func newDriver(t *testing.T, current int, cards ...board.Card) *driver {
 		},
 	}, current)
 	d.m.now = func() time.Time { return start }
+	d.m.after = func(delay time.Duration, msg tea.Msg) tea.Cmd {
+		d.timer, d.delay = msg, delay
+		return nil
+	}
 	d.send(tea.WindowSizeMsg{Width: 100, Height: 24})
 	d.show(cards...)
 	return d

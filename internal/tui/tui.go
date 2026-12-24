@@ -39,8 +39,9 @@ type Joined struct {
 
 // Model is the state of the board.
 type Model struct {
-	do  Actions
-	now func() time.Time
+	do    Actions
+	now   func() time.Time
+	after func(time.Duration, tea.Msg) tea.Cmd // sends a message later
 
 	live      board.Snapshot
 	past      board.Past
@@ -58,13 +59,14 @@ type Model struct {
 	filter    string
 	message   string
 	first     []int // first visible row of each of board.Columns
+	slide     slide
 	width     int
 	height    int
 }
 
 // New returns a board. current is the PID of the session it is opened from, or 0.
 func New(do Actions, current int) Model {
-	m := Model{do: do, now: time.Now, first: make([]int, len(board.Columns))}
+	m := Model{do: do, now: time.Now, after: after, first: make([]int, len(board.Columns))}
 	if current != 0 {
 		m.current = board.LiveKey(current)
 	}
@@ -109,7 +111,7 @@ func (m Model) loadPast(planned bool) tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m, cmd := m.update(msg)
 	m.scroll()
-	return m, cmd
+	return m, tea.Batch(cmd, m.startSlide())
 }
 
 func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
@@ -146,6 +148,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 	case pastTickMsg:
 		return m, m.loadPast(true)
+	case slideMsg:
+		return m, m.advanceSlide(msg)
 	case archivedMsg:
 		return m.archived(msg)
 	case Joined:
