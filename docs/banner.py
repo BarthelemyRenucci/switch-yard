@@ -8,7 +8,22 @@ import os
 import sys
 
 W, H, SIZE = 160, 48, 8
+SKY = 26  # rows above row 0, for the name
 GROUND = 35  # first row of grass in front
+
+LETTERS = {  # from the top of the tall ones to the bottom of the y
+    "s": "..... ..... .#### #.... .###. ....# ####. ..... .....",
+    "w": "..... ..... #...# #...# #.#.# #.#.# .#.#. ..... .....",
+    "i": "# . # # # # # . .",
+    "t": ".#.. .#.. #### .#.. .#.. .#.. ..## .... ....",
+    "c": "..... ..... .#### #.... #.... #.... .#### ..... .....",
+    "h": "#.... #.... ####. #...# #...# #...# #...# ..... .....",
+    "-": "... ... ... ... ### ... ... ... ...",
+    "y": "..... ..... #...# #...# #...# #...# .#### ....# .###.",
+    "a": "..... ..... .###. ....# .#### #...# .#### ..... .....",
+    "r": ".... .... #.## ##.. #... #... #... .... ....",
+    "d": "....# ....# .#### #...# #...# #...# .#### ..... .....",
+}
 
 COLORS = {
     "sky": "#cfe8f5", "cloud": "#ffffff", "sun": "#ffd45e", "hill": "#a9cf8b", "hill2": "#94c077",
@@ -28,7 +43,7 @@ class Picture:
     def box(self, x, y, w, h, color):
         for i in range(x, x + w):
             for j in range(y, y + h):
-                if 0 <= i < W and 0 <= j < H:
+                if 0 <= i < W and -SKY <= j < H:
                     self.pixels[i, j] = color
 
     def dots(self, color, *places):
@@ -37,10 +52,10 @@ class Picture:
 
 
 def landscape(p):
-    p.box(0, 0, W, H, "sky")
-    p.box(140, 3, 8, 8, "sun")
-    p.box(141, 2, 6, 10, "sun")
-    p.box(139, 4, 10, 6, "sun")
+    p.box(0, -SKY, W, SKY + H, "sky")
+    p.box(147, 4 - SKY, 8, 8, "sun")
+    p.box(148, 3 - SKY, 6, 10, "sun")
+    p.box(146, 5 - SKY, 10, 6, "sun")
     for x, y, w in ((14, 6, 14), (62, 3, 12), (104, 8, 16)):
         p.box(x, y + 2, w, 3, "cloud")
         p.box(x + 3, y, w - 7, 2, "cloud")
@@ -51,6 +66,20 @@ def landscape(p):
     p.box(0, GROUND, W, H, "grass")
     for i in range(70):
         p.dots("blade", ((i * 37) % W, GROUND + 2 + (i * 11) % (H - GROUND - 2)))
+
+
+def name(p, text):
+    """Writes in the sky, in the middle, with pixels of 2 by 2 and a shadow."""
+    glyphs = [LETTERS[c].split() for c in text]
+    width = sum(2 * len(g[0]) + 3 for g in glyphs) - 3
+    for color, shift in (("shade", 1), ("body", 0)):
+        x = (W - width) // 2 + shift
+        for g in glyphs:
+            for j, row in enumerate(g):
+                for i, dot in enumerate(row):
+                    if dot == "#":
+                        p.box(x + 2 * i, 2 * j + 4 - SKY + shift, 2, 2, color)
+            x += 2 * len(g[0]) + 3
 
 
 def fence(p, x):
@@ -165,6 +194,7 @@ def milker(p, up):
 def scene(up):
     p = Picture()
     landscape(p)
+    name(p, "switch-yard")
     fence(p, 53)
     fence(p, 97)
     gardener(p, up)
@@ -176,7 +206,7 @@ def scene(up):
 def rectangles(pixels):
     """Groups the pixels of one color: runs in a row, then equal runs below."""
     done = set()
-    for y in range(H):
+    for y in range(-SKY, H):
         for x in range(W):
             color = pixels.get((x, y))
             if color is None or (x, y) in done:
@@ -202,8 +232,8 @@ def main():
     a, b = scene(0), scene(1)
     common = {k: v for k, v in a.items() if b[k] == v}
     only = [{k: v for k, v in s.items() if k not in common} for s in (a, b)]
-    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W * SIZE}" height="{H * SIZE}" shape-rendering="crispEdges" role="img">
-<title>Three small creatures at work in fenced fields: one digs, one calls you, one milks a cow</title>
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 {-SKY} {W} {SKY + H}" width="{W * SIZE}" height="{(SKY + H) * SIZE}" shape-rendering="crispEdges" role="img">
+<title>switch-yard: three small creatures at work in fenced fields: one digs, one calls you, one milks a cow</title>
 <style>
 .b {{ animation: turn 1.2s infinite step-end }}
 @keyframes turn {{ 0% {{ visibility: hidden }} 50% {{ visibility: visible }} }}
@@ -222,11 +252,11 @@ def main():
         f.write(svg)
     if len(sys.argv) > 1:
         from PIL import Image
-        image = Image.new("RGB", (W, 2 * H + 1))
+        image = Image.new("RGB", (W, 2 * (SKY + H) + 1))
         for i, s in enumerate((a, b)):
             for (x, y), c in s.items():
-                image.putpixel((x, y + i * (H + 1)), tuple(bytes.fromhex(COLORS[c][1:])))
-        image.resize((W * SIZE, (2 * H + 1) * SIZE), Image.NEAREST).save(sys.argv[1])
+                image.putpixel((x, y + SKY + i * (SKY + H + 1)), tuple(bytes.fromhex(COLORS[c][1:])))
+        image.resize((W * SIZE, (2 * (SKY + H) + 1) * SIZE), Image.NEAREST).save(sys.argv[1])
 
 
 if __name__ == "__main__":

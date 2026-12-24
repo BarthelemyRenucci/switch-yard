@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/banner.svg" alt="Three small creatures at work in fenced fields: one digs, one calls you, one milks a cow" width="100%"></p>
+<p align="center"><img src="docs/banner.svg" alt="switch-yard: three small creatures at work in fenced fields: one digs, one calls you, one milks a cow" width="100%"></p>
 
 # switch-yard
 
