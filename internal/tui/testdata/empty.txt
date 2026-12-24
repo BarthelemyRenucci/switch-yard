@@ -3,4 +3,4 @@ No live session. Run sy in a project to start one.
                                                                               
                                                                               
                                                                               
-RET open  a archive  C-s search  C-n/C-p/C-f/C-b move  C-g close
+RET open  a archive  u limits  C-s search  C-g close  C-n/C-p/C-f/C-b move

@@ -41,11 +41,11 @@ LIVE = {  # repositories with distinct colors
 # id: account, repository, branch, title, days ago, pull request, summary, archived
 PAST = {
     "ci": (2, "platform", "faster-ci", "Speed up the CI", 1, 124,
-           "The CI took 14 minutes because each job installed its dependencies again. They are now cached, and the tests run in four shards: it takes 5 minutes.", False),
+           "The CI took 14 minutes because each job ran `npm ci` again. **Dependencies are cached** and the tests run in **four shards** in `ci.yml`: it takes 5 minutes.", False),
     "docs": (1, "guide", "main", "Onboarding guide for new contributors", 3, 0,
-             "Wrote a guide for new contributors, from the setup to the first pull request. The section on deployment is still to do.", False),
+             "Wrote `CONTRIBUTING.md`, a **guide for new contributors**, from the setup to the first pull request. The section on **deployment is still to do**.", False),
     "invoices": (1, "shop", "fix/rounding", "Fix invoice rounding", 40, 87,
-                 "Totals were off by one cent, because each line was rounded before the sum. Amounts are now kept in cents, with a test for each currency.", True),
+                 "Totals were **off by one cent**, because `total()` rounded each line before the sum. Amounts are now **kept in cents**, with a test for each currency.", True),
     "darkmode": (2, "platform", "dark-mode", "Add a dark mode", 21, 98, "", True),
     "upgrade": (1, "shop", "node-24", "Upgrade to Node 24", 33, 91, "", True),
 }
@@ -73,7 +73,7 @@ def claude(account, args):
     if name in PAST:
         _, repo, _, title, _, _, summary, _ = PAST[name]
         state, minutes = "idle", 0
-        talk = [("> ", "some invoices are off by one cent"), ("● ", summary), ("● ", "PR #87 is merged.")]
+        talk = [("> ", "some invoices are off by one cent"), ("● ", summary.replace("*", "").replace("`", "")), ("● ", "PR #87 is merged.")]
     else:
         _, repo, _, title, state, minutes, talk = LIVE[name]
     pid, start = os.getpid(), open("/proc/self/stat").read().rsplit(")", 1)[1].split()[19]
@@ -379,7 +379,11 @@ def save(stage):
         durations.append(length)
     # One palette for all: what does not change between two frames costs nothing.
     from PIL import Image
-    sample = Image.new("RGB", (images[0].width, images[0].height * 6))
+    # The colors of sy cover few pixels: give them some weight.
+    marks = [color(n) for n in (39, 214, 75, 80, 111, 114, 176, 210, 222)]
+    sample = Image.new("RGB", (images[0].width, images[0].height * 6 + 40 * len(marks)))
+    for i, mark in enumerate(marks):
+        sample.paste(mark, (0, images[0].height * 6 + 40 * i, sample.width, images[0].height * 6 + 40 * (i + 1)))
     for i in range(6):
         sample.paste(images[i * (len(images) - 1) // 5], (0, i * images[0].height))
     palette = sample.quantize(128, dither=Image.Dither.NONE)
@@ -395,7 +399,7 @@ def main():
         if args[0] == "run":
             claude(next(n for n, (email, _) in ACCOUNTS.items() if args[1] in (str(n), email)), args[3:])
         elif args[0] == "list":
-            print('{"accounts":[]}')
+            print(json.dumps({"accounts": [{"number": n, "usage": {"fiveHour": {"pct": pct}}} for n, pct in ((1, 23), (2, 64))]}))
         return
     for s in (signal.SIGTERM, signal.SIGHUP):  # for what follows to be cleaned
         signal.signal(s, lambda *_: sys.exit(1))

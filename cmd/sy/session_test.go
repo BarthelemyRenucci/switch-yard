@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BarthelemyRenucci/switch-yard/internal/store"
 	"github.com/BarthelemyRenucci/switch-yard/internal/tmux"
 )
 
@@ -25,6 +26,7 @@ func TestMain(m *testing.M) {
 // fakeCswap records what it received, registers itself like Claude Code would,
 // then echoes its input.
 const fakeCswap = `#!/bin/sh
+if [ "$1" = list ]; then [ -e "$HOME/list-fails" ] && exit 1; echo '{"accounts":[{"number":1,"usage":{"fiveHour":{"pct":7}}},{"number":2,"usage":{"fiveHour":{"pct":85}}}]}'; exit; fi
 if [ "$1" = map ]; then [ -e "$HOME/map-fails" ] && exit 1; printf '%s\n' "$2|$3" >> "$HOME/log/map"; exit; fi
 if [ "$2" = 9 ]; then echo 'no such account' >&2; exit 3; fi
 printf '%s\n' "$@" > "$HOME/log/args.$$"
@@ -860,4 +862,49 @@ func TestNeedsTerminal(t *testing.T) {
 	if out, err := w.try("tmux", "-S", w.socket("switch-yard"), "list-sessions"); err == nil {
 		t.Errorf("a session was created: %s", out)
 	}
+}
+
+func TestLimitsOnTheBoard(t *testing.T) {
+	w := newWorld(t)
+	var term string
+	open := func() {
+		term = w.terminal(w.home, nil, "board")
+		w.eventually("board", func() bool { return strings.Contains(w.screen(term), "RET open") })
+	}
+	press := func(keys ...string) { w.outer(append([]string{"send-keys", "-t", term}, keys...)...) }
+	closed := func() bool {
+		_, err := w.try("tmux", "-S", w.socket("outer"), "has-session", "-t", term)
+		return err != nil
+	}
+	shown := func() bool { return strings.Contains(w.screen(term), "5h  1 7%  2 85%") }
+
+	open()
+	w.eventually("limits", shown)
+	press("u", "C-g") // at once: the choice must not be lost
+	w.eventually("closed", closed)
+
+	w.past("old", w.home, "u1")
+	open()
+	w.eventually("index", func() bool { return strings.Contains(w.screen(term), "DONE 1") })
+	if strings.Contains(w.screen(term), "5h") {
+		t.Errorf("got\n%s", w.screen(term))
+	}
+	press("u")
+	w.eventually("shown again", shown)
+	w.outer("kill-pane", "-t", term) // the choice is kept all the same
+	w.eventually("choice", func() bool {
+		index, err := store.Open(t.Context(), w.home+"/.local/share/switch-yard/index.db")
+		if err != nil {
+			return false
+		}
+		defer index.Close()
+		_, hidden, err := index.Setting(t.Context(), store.HideLimits)
+		return err == nil && !hidden
+	})
+
+	if err := os.WriteFile(filepath.Join(w.home, "list-fails"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	open()
+	w.eventually("problem", func() bool { return strings.Contains(w.screen(term), "5h  unknown") })
 }

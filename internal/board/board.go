@@ -76,7 +76,10 @@ type Past struct {
 	PRs   map[string][]int // pull requests of the live sessions, by session ID
 	// More tells which columns are incomplete, having too many sessions.
 	More map[session.Column]bool
-	Err  error
+	// ShowLimits is the choice of the user on an earlier board, or nil if it could
+	// not be read.
+	ShowLimits *bool
+	Err        error
 }
 
 // Found holds the sessions that match a search, best match first, whether they
@@ -85,6 +88,12 @@ type Found struct {
 	Cards []Card
 	More  bool // whether there are too many to show
 	Err   error
+}
+
+// Limits holds what the accounts have used of their five hour limit.
+type Limits struct {
+	Accounts []account.FiveHour
+	Err      error
 }
 
 // Waiting counts the sessions that wait for the user and that a key can reach,

@@ -44,14 +44,16 @@ type driver struct {
 	opened []string // IDs of ended sessions
 	quit   bool
 
-	past     []board.Card
-	reads    int // of the past
-	found    []board.Card
-	searched []string
-	archived []string
-	failure  error   // of Archive
-	timer    tea.Msg // the last one asked for by a title that moves
-	delay    time.Duration
+	past       []board.Card
+	reads      int // of the past
+	found      []board.Card
+	searched   []string
+	archived   []string
+	failure    error // of Archive
+	limits     board.Limits
+	limitReads int
+	timer      tea.Msg // the last one asked for
+	delay      time.Duration
 }
 
 func newDriver(t *testing.T, current int, cards ...board.Card) *driver {
@@ -78,6 +80,10 @@ func newDriver(t *testing.T, current int, cards ...board.Card) *driver {
 		Archive: func(id string, archived bool) error {
 			d.archived = append(d.archived, fmt.Sprint(id, " ", archived))
 			return d.failure
+		},
+		Limits: func() board.Limits {
+			d.limitReads++
+			return d.limits
 		},
 	}, current)
 	d.m.now = func() time.Time { return start }
@@ -106,7 +112,7 @@ func (d *driver) show(cards ...board.Card) {
 
 func (d *driver) showPast(cards ...board.Card) {
 	d.past = cards
-	d.send(pastMsg{Past: board.Past{Cards: cards}, epoch: d.m.epoch})
+	d.send(pastMsg{Past: board.Past{Cards: cards, ShowLimits: new(false)}, epoch: d.m.epoch})
 }
 
 func ended(id string, archived bool) board.Card {
@@ -353,7 +359,7 @@ func TestRefreshGoesOn(t *testing.T) {
 			if past++; past > 1 && !slices.Equal(ids, []string{"x"}) {
 				t.Errorf("asked for the pull requests of %q", ids)
 			}
-			return board.Past{}
+			return board.Past{ShowLimits: new(false)}
 		},
 	}, 0)
 	batch, ok := m.Init()().(tea.BatchMsg)

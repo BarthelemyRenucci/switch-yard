@@ -13,6 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"golang.org/x/term"
 
+	"github.com/BarthelemyRenucci/switch-yard/internal/account"
 	"github.com/BarthelemyRenucci/switch-yard/internal/board"
 	"github.com/BarthelemyRenucci/switch-yard/internal/command"
 	"github.com/BarthelemyRenucci/switch-yard/internal/feed"
@@ -120,15 +121,45 @@ func runBoard(ctx context.Context, files layout.Layout, server tmux.Server, curr
 		Search:  func(words string) board.Found { return feed.Search(ctx, files, words) },
 		Open:    open,
 		Archive: func(id string, archived bool) error { return archive(ctx, files, id, archived) },
+		Limits: func() board.Limits {
+			out, err := listAccounts(ctx, server.Env)
+			if err != nil {
+				return board.Limits{Err: err}
+			}
+			accounts, err := account.FiveHours(out)
+			return board.Limits{Accounts: accounts, Err: err}
+		},
 	}
 	summarizing, stop := context.WithCancel(ctx)
 	defer stop()
 	go keepSummarizing(summarizing, server.Self, server.Env)
-	_, err := tea.NewProgram(tui.New(do, current), tea.WithContext(ctx), tea.WithoutSignalHandler()).Run()
+	last, err := tea.NewProgram(tui.New(do, current), tea.WithContext(ctx), tea.WithoutSignalHandler()).Run()
+	var unsaved error
+	if m, ok := last.(tui.Model); ok {
+		if shown, made := m.LimitsChoice(); made {
+			// Also when the terminal is gone, which ends ctx.
+			saving, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			unsaved = showLimits(saving, files, shown)
+		}
+	}
 	if ctx.Err() != nil {
 		return nil // interrupted by the user, or the terminal is gone
 	}
-	return err
+	return errors.Join(err, unsaved)
+}
+
+// showLimits keeps the choice of the user for the next boards.
+func showLimits(ctx context.Context, files layout.Layout, shown bool) error {
+	s, err := store.Open(ctx, files.Index())
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if shown {
+		return s.Unset(ctx, store.HideLimits)
+	}
+	return s.Set(ctx, store.HideLimits, 1)
 }
 
 func archive(ctx context.Context, files layout.Layout, id string, archived bool) error {

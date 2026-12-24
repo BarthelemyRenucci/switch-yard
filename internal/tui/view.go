@@ -19,7 +19,7 @@ const (
 	cardLines    = 4
 	cardHeight   = cardLines + 1 // with the blank line below
 	columnWidth  = 22            // at least; with less room, some columns are hidden
-	help         = "RET open  a archive  C-s search  C-n/C-p/C-f/C-b move  C-g close"
+	help         = "RET open  a archive  u limits  C-s search  C-g close  C-n/C-p/C-f/C-b move"
 	summaryLines = 3
 	summaryFrom  = 20 // screen height; below, the cards need the room
 	emptyMessage = "No live session. Run sy in a project to start one."
@@ -92,7 +92,7 @@ func (m Model) summary() []string {
 	}
 	c, _ := m.selection()
 	lines := make([]string, summaryLines+1) // the first one stays blank
-	copy(lines[1:], wrap(c.Summary, m.width, summaryLines))
+	copy(lines[1:], wrapMarkup(c.Summary, m.width, summaryLines, lipgloss.NewStyle()))
 	return lines
 }
 
@@ -157,20 +157,33 @@ func (m Model) header(shown []int, width int) string {
 	return ansi.Truncate(b.String()+dim.Render(rest), m.width, "…")
 }
 
+// footer ends with the limits, unless a search, a problem or a narrow screen needs
+// the room.
 func (m Model) footer() string {
+	right := m.renderLimits()
+	room := m.width - lipgloss.Width(right) - 2
+	problem := m.message != "" || m.live.Err != nil || m.past.Err != nil
+	if right == "" || m.search.on || problem || room < helpRoom {
+		return m.hint(m.width)
+	}
+	left := m.hint(room)
+	return left + strings.Repeat(" ", m.width-lipgloss.Width(left)-lipgloss.Width(right)) + right
+}
+
+func (m Model) hint(width int) string {
 	switch {
 	case m.message != "":
-		return alert.Render(ansi.Truncate(text.Clean(m.message), m.width, "…"))
+		return alert.Render(ansi.Truncate(text.Clean(m.message), width, "…"))
 	case m.live.Err != nil:
-		return alert.Render(ansi.Truncate("Some sessions could not be read. Run sy doctor.", m.width, "…"))
+		return alert.Render(ansi.Truncate("Some sessions could not be read. Run sy doctor.", width, "…"))
 	case m.search.on && m.search.found.Err != nil:
-		return alert.Render(ansi.Truncate("Search: "+text.Clean(m.search.found.Err.Error()), m.width, "…"))
+		return alert.Render(ansi.Truncate("Search: "+text.Clean(m.search.found.Err.Error()), width, "…"))
 	case m.search.on:
-		return dim.Render(ansi.Truncate(searchHelp, m.width, "…"))
+		return dim.Render(ansi.Truncate(searchHelp, width, "…"))
 	case m.past.Err != nil:
-		return alert.Render(ansi.Truncate("Past sessions: "+text.Clean(m.past.Err.Error()), m.width, "…"))
+		return alert.Render(ansi.Truncate("Past sessions: "+text.Clean(m.past.Err.Error()), width, "…"))
 	}
-	return dim.Render(ansi.Truncate(help, m.width, "…"))
+	return dim.Render(ansi.Truncate(help, width, "…"))
 }
 
 // room returns how many cards fit in height lines.

@@ -282,8 +282,8 @@ func (m Model) renderResult(c board.Card) []string {
 			faint.Render(fit(branch, inner-lipgloss.Width(repo)-lipgloss.Width(owner))),
 	}
 	if c.Summary != "" {
-		for _, line := range wrap(c.Summary, inner, resultLines) {
-			rows = append(rows, style.Render(fit(line, inner)))
+		for _, line := range wrapMarkup(c.Summary, inner, resultLines, style) {
+			rows = append(rows, line+style.Render(strings.Repeat(" ", max(0, inner-lipgloss.Width(line)))))
 		}
 	} else if c.Excerpt != "" {
 		rows = append(rows, faint.Render(fit("> "+c.Excerpt, inner)))
@@ -295,14 +295,4 @@ func (m Model) renderResult(c board.Card) []string {
 		rows[i] = ansi.Truncate(edgeStyle.Render(edge)+rows[i], m.width, "")
 	}
 	return rows
-}
-
-// wrap cuts text into at most count lines of at most width cells.
-func wrap(s string, width, count int) []string {
-	lines := strings.Split(ansi.Wrap(s, width, ""), "\n")
-	if len(lines) > count {
-		lines = lines[:count]
-		lines[count-1] = ansi.Truncate(lines[count-1], max(0, width-1), "") + "…"
-	}
-	return lines
 }

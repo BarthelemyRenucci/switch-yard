@@ -107,7 +107,7 @@ func (s starter) summarize(ctx context.Context, args []string) error {
 			return
 		}
 		done++
-		fmt.Fprintf(s.stdout, "%s\n  %s\n  %s\n", text.Clean(j.Facts.Title()), text.Clean(made.Text), text.Clean(strings.Join(made.Keywords, ", ")))
+		fmt.Fprintf(s.stdout, "%s\n  %s\n  %s\n", text.Clean(j.Facts.Title()), text.Plain(text.Clean(made.Text)), text.Clean(strings.Join(made.Keywords, ", ")))
 	}
 	err = pass.Run(ctx, jobs)
 	fmt.Fprintf(s.stdout, "%d of %d sessions summarized\n", done, len(jobs))
@@ -125,6 +125,12 @@ func (s starter) lockSummaries() (unlock func(), err error) {
 	return unlock, err
 }
 
+// listAccounts asks claude-swap for the accounts and what they have used. It may
+// have to ask Anthropic. A nil env means the environment of sy.
+func listAccounts(ctx context.Context, env []string) (string, error) {
+	return command.Program{Env: env, Timeout: 30 * time.Second}.Output(ctx, "cswap", "list", "--json")
+}
+
 // newPass prepares calls to Claude Haiku.
 func (s starter) newPass(ctx context.Context, history *store.Store) (*summary.Pass, error) {
 	limit, err := usageLimit(ctx, history)
@@ -133,7 +139,7 @@ func (s starter) newPass(ctx context.Context, history *store.Store) (*summary.Pa
 		Store: history, Files: s.files, ProcRoot: procRoot, Limit: float64(limit),
 		Ask: asker.Ask,
 		Usage: func(ctx context.Context) (map[int]float64, error) {
-			out, err := command.Program{Timeout: 30 * time.Second}.Output(ctx, "cswap", "list", "--json")
+			out, err := listAccounts(ctx, nil)
 			if err != nil {
 				return nil, err
 			}

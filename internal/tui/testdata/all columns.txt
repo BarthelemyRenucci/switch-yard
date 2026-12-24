@@ -9,4 +9,4 @@ RUNNING 1                   NEEDS YOU 2                 IDLE 6                  
                             ┃ account ?                 ┃ 1 a@example.com           ┃ account ?                                             
                             ┃ 2d · external             ┃ 1h                        ┃ directory is gone · 2d ·…                             
                                                           ↓ 4 more                                                                          
-RET open  a archive  C-s search  C-n/C-p/C-f/C-b move  C-g close
+RET open  a archive  u limits  C-s search  C-g close  C-n/C-p/C-f/C-b move

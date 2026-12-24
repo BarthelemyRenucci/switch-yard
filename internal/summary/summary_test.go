@@ -142,3 +142,14 @@ func TestInputIsBounded(t *testing.T) {
 		t.Errorf("want the beginning and the end: %d, %d, %d", first, gap, last)
 	}
 }
+
+func TestCutMarked(t *testing.T) {
+	for in, want := range map[string]string{
+		"**a** `b`": "**a** `b`", "**a** **bcdef**": "**a** bc…", "**a** `bcdefgh`": "**a** bcd…", "abcdefghijkl": "abcdefghij…",
+		"a/**/*.go was": "a/**/*.go …", "**b** a/**/ cd": "**b** a/**…",
+	} {
+		if got := cutMarked(in, 11); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}

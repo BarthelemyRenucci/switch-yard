@@ -99,6 +99,8 @@ const (
 	AutoSince Setting = "auto_since" // when automatic summaries were turned on, in Unix seconds
 	MaxUsage  Setting = "max_usage"  // share of the quota from which none is made, in percent
 	LastPass  Setting = "last_pass"  // when summaries were last made, in Unix seconds
+	// HideLimits is set when the board must not show the limits of the accounts.
+	HideLimits Setting = "hide_limits"
 )
 
 // Setting returns a setting, and whether it is set.

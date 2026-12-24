@@ -29,6 +29,7 @@ type Actions struct {
 	Search  func(words string) board.Found
 	Open    func(board.Card) tea.Cmd             // joins or resumes, then sends Joined
 	Archive func(id string, archived bool) error // of an ended session
+	Limits  func() board.Limits
 }
 
 // Joined reports the outcome of opening a session.
@@ -55,6 +56,7 @@ type Model struct {
 	column   int // last position of the selection, in board.Columns
 	row      int
 	search   search
+	limits   limits
 	message  string
 	first    []int // first visible row of each of board.Columns
 	slide    slide
@@ -148,9 +150,11 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 				m.keepSelection()
 			}
 		}
+		m, cmd := m.decideLimits(msg.ShowLimits)
 		if msg.planned {
-			return m, tickPast()
+			cmd = tea.Batch(cmd, tickPast())
 		}
+		return m, cmd
 	case foundMsg:
 		m, cmd := m.answered(msg)
 		if msg.planned {
@@ -161,6 +165,12 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, m.refreshEnded()
 	case slideMsg:
 		return m, m.advanceSlide(msg)
+	case limitsMsg:
+		return m.receiveLimits(msg)
+	case limitsTickMsg:
+		if msg.epoch == m.limits.epoch {
+			return m, m.loadLimits()
+		}
 	case archivedMsg:
 		return m.archived(msg)
 	case Joined:
@@ -215,6 +225,8 @@ func (m Model) press(key tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m, tea.Quit
 	case "a":
 		return m.archive()
+	case "u":
+		return m.toggleLimits()
 	}
 	return m, nil
 }

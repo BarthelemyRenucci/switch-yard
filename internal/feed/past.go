@@ -37,8 +37,13 @@ func Past(ctx context.Context, files layout.Layout, live []string) board.Past {
 	defer h.Close()
 	found, doneErr := h.Find(ctx, store.Query{Scope: store.NotArchived, Since: time.Now().Add(-recent), Limit: pastLimit + 1})
 	archived, archivedErr := h.Find(ctx, store.Query{Scope: store.Archived, Limit: pastLimit + 1})
+	_, hideLimits, settingErr := h.Setting(ctx, store.HideLimits)
 
-	past := board.Past{PRs: map[string][]int{}, More: map[session.Column]bool{}, Err: errors.Join(h.problems, doneErr, archivedErr)}
+	past := board.Past{PRs: map[string][]int{}, More: map[session.Column]bool{},
+		Err: errors.Join(h.problems, doneErr, archivedErr, settingErr)}
+	if settingErr == nil {
+		past.ShowLimits = new(!hideLimits)
+	}
 	for _, sessions := range [][]store.Session{found, archived} {
 		for i, v := range sessions {
 			c := endedCard(v, h.accounts)

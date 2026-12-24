@@ -39,7 +39,7 @@ source <(sy completion bash)
 2. Do the same in other projects, or press `C-x C-f` for another session in the same one.
 3. The bar at the bottom says when a session waits for you. Press `C-x b` for the board, then `RET` to join it.
 4. Press `C-x k` when the work is done: after a confirmation, the session ends and goes to the archive. Press `C-x C-c`, or close the terminal, to leave it running.
-5. Weeks later, press `C-s` on the board: a list shows each session on the whole width, with its summary and keywords, or else a prompt. Type a few words, then press `RET` to take it up where you left it. `sy find` searches from a shell.
+5. Weeks later, press `C-s` on the board: a list shows each session on the whole width, with its summary and keywords, or else a prompt. In summaries, what matters most is in bold, and code in blue; `sy summarize <id>` makes an older one again. Type a few words, then press `RET` to take it up where you left it. `sy find` searches from a shell.
 
 ![The board, over a session](docs/board.png)
 
@@ -77,12 +77,14 @@ On the board:
 | `RET` | Join a live session, resume an ended one |
 | `a` | Archive, or take out of the archive |
 | `C-s` | Search, in the archive too |
+| `u` | Show or hide, at the bottom right, how much of its 5 hour limit each account has used |
 | `C-g`, `q` | Close |
 
 ## Good to know
 
 - `sy` never changes or deletes a transcript, and never reads credentials.
-- Its index is `switch-yard/index.db` in `$XDG_DATA_HOME`, or else in `~/.local/share`, readable by you only. It holds your prompts. Deleting it loses the archive, the summaries and their settings, and the sessions whose transcript Claude Code has deleted; the rest is rebuilt.
+- While a board shows the limits, it runs `cswap list` every 3 minutes, which may ask Anthropic for the usage of your accounts. `u` stops it.
+- Its index is `switch-yard/index.db` in `$XDG_DATA_HOME`, or else in `~/.local/share`, readable by you only. It holds your prompts. Deleting it loses the archive, the summaries and the settings, and the sessions whose transcript Claude Code has deleted; the rest is rebuilt.
 - A session is resumed with the account that opened it. If that account is unknown, `sy` asks.
 - Summaries are off until you ask for them. The extract of a session, at most a few pages, is sent with the account of that session. Do not change the default login (`cswap switch`) while summaries are made: a call that starts at that moment may use the new one. `sy` cannot prevent it, but notices it and stops. An account above 80 % of its quota is left alone; change that with `sy summarize -max-usage 50`.
 - Sessions started outside `sy` are on the board, but only their own terminal can show them. `sy attach <id>` shows those that run in the background of Claude Code; `RET` gives their ID.

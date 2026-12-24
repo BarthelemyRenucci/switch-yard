@@ -120,13 +120,13 @@ func TestSummarizeSome(t *testing.T) {
 func TestSummaryIsCleaned(t *testing.T) {
 	w := newWorld(t)
 	w.write("bin/cswap", `#!/bin/sh
-[ "$1" = list ] || printf '{"structured_output":{"summary":"red\\u001b[31m","keywords":["a","b\\u001b]0;x","c"]}}'
+[ "$1" = list ] || printf '{"structured_output":{"summary":"**red** x\\u001b[31m","keywords":["a","b\\u001b]0;x","c"]}}'
 `)
 	w.past("a", w.home, "u1")
-	if out, code := w.sy("", "summarize", "a"); code != 0 || strings.Contains(out, "\x1b") || !strings.Contains(out, "red") {
+	if out, code := w.sy("", "summarize", "a"); code != 0 || strings.ContainsAny(out, "\x1b*") || !strings.Contains(out, "red x") {
 		t.Errorf("got %d: %q", code, out)
 	}
-	if out, code := w.sy("", "find"); code != 0 || strings.Contains(out, "\x1b") || !strings.Contains(out, "red") {
+	if out, code := w.sy("", "find"); code != 0 || strings.ContainsAny(out, "\x1b*") || !strings.Contains(out, "red x") {
 		t.Errorf("got %d: %q", code, out)
 	}
 }
