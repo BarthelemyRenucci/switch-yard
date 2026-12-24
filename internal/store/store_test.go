@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -343,5 +344,41 @@ func TestMigrationsKeepWhatCannotBeRebuilt(t *testing.T) {
 	migrations = saved
 	if _, err := Open(ctx, path); err == nil {
 		t.Error("an index from a newer sy must be refused, not damaged")
+	}
+}
+
+// Another connection of the process must not make a writer lose its lock.
+func TestOpenKeepsLocks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "i")
+	s := open(t, path)
+	f, err := os.Open(path) // before the lock: closing it drops the lock too
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	tx, err := s.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	open(t, path)
+	const ofdGetLock = 36 // F_OFD_GETLK also sees the locks of this process
+	lock := syscall.Flock_t{Type: syscall.F_WRLCK}
+	if err := syscall.FcntlFlock(f.Fd(), ofdGetLock, &lock); err != nil {
+		t.Fatal(err)
+	}
+	if lock.Type == syscall.F_UNLCK {
+		t.Error("the lock is lost")
+	}
+}
+
+func TestIndexBehindLink(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink(filepath.Join(dir, "target"), filepath.Join(dir, "i")); err != nil {
+		t.Fatal(err)
+	}
+	open(t, filepath.Join(dir, "i"))
+	if info, err := os.Stat(filepath.Join(dir, "target")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("got %v, %v", info, err)
 	}
 }

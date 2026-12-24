@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -98,21 +99,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fail(err)
 	}
-	// SQLite gives its journal the mode of the main file.
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	mode := "rw"
-	if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) {
-		mode = "ro"
-		f, err = os.Open(path)
-	}
-	if err != nil {
-		return fail(err)
-	}
-	info, err := f.Stat()
-	if err == nil && mode == "rw" && info.Mode().Perm()&0o077 != 0 {
-		err = f.Chmod(info.Mode().Perm() &^ 0o077)
-	}
-	f.Close()
+	mode, err := prepare(path)
 	if err != nil {
 		return fail(err)
 	}
@@ -135,6 +122,41 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return fail(err)
 	}
 	return s, nil
+}
+
+// preparing prevents one goroutine from closing the file that another has just
+// created, and already locked.
+var preparing sync.Mutex
+
+// prepare creates the index if needed, readable by the user only: SQLite gives
+// its journal the mode of the main file. It returns the mode to open it with.
+//
+// It must not open an index that exists: closing a file drops all the locks of
+// the process on it, and with them those of SQLite.
+func prepare(path string) (mode string, err error) {
+	preparing.Lock()
+	defer preparing.Unlock()
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			return "", err
+		}
+		return "rw", f.Close()
+	}
+	if err != nil {
+		return "", err
+	}
+	const readable, writable = 4, 2
+	if err := syscall.Access(path, readable|writable); errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EROFS) {
+		return "ro", syscall.Access(path, readable)
+	} else if err != nil {
+		return "", err
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		err = os.Chmod(path, info.Mode().Perm()&^0o077)
+	}
+	return "rw", err
 }
 
 // Close closes the index.
