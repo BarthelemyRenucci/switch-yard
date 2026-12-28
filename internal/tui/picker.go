@@ -41,6 +41,8 @@ type Picker struct {
 	row      int
 	first    int // first visible row
 	accepted string
+	waiting  bool // whether RET was pressed before the index answered
+	message  string
 	width    int
 	height   int
 }
@@ -78,7 +80,7 @@ func (p Picker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		p.width, p.height = msg.Width, msg.Height
 	case knownMsg:
-		p.receive(msg)
+		cmd = p.receive(msg)
 	case tea.PasteMsg:
 		p.enter(p.input + strings.TrimRight(msg.Content, "\r\n"))
 	case tea.KeyPressMsg:
@@ -89,8 +91,10 @@ func (p Picker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // receive adds the known directories. Until then there is one row at most, so
-// the best match can only become the first row.
-func (p *Picker) receive(msg knownMsg) {
+// the best match can only become the first row. It then accepts the directory
+// that the user asked for meanwhile, unless another one has taken its place.
+func (p *Picker) receive(msg knownMsg) tea.Cmd {
+	selected := p.selected()
 	p.loading, p.err = false, msg.err
 	known := slices.Clone(p.known) // a Picker is a value: leave older copies alone
 	for _, dir := range msg.dirs {
@@ -99,16 +103,36 @@ func (p *Picker) receive(msg knownMsg) {
 		}
 	}
 	p.known = known
+	if !p.waiting {
+		return nil
+	}
+	p.waiting = false
+	if p.selected() != selected {
+		p.message = "the list has changed: check, then press RET again"
+		return nil
+	}
+	return p.accept()
+}
+
+func (p *Picker) accept() tea.Cmd {
+	if p.accepted = p.selected(); p.accepted == "" {
+		return nil
+	}
+	return tea.Quit
 }
 
 func (p *Picker) press(key tea.KeyPressMsg) tea.Cmd {
+	p.message, p.waiting = "", false
 	switch key.String() {
 	case "ctrl+c", "ctrl+g", "esc":
 		return tea.Quit
 	case "enter":
-		if p.accepted = p.selected(); p.accepted != "" {
-			return tea.Quit
+		_, _, isPath := p.path()
+		if p.loading && !isPath && strings.TrimSpace(p.input) != "" { // a better match may come
+			p.waiting = true
+			return nil
 		}
+		return p.accept()
 	case "ctrl+n", "down":
 		p.move(1)
 	case "ctrl+p", "up":
@@ -154,7 +178,7 @@ func (p *Picker) up() {
 
 // enter changes the input, and lists another directory if it names one.
 func (p *Picker) enter(input string) {
-	p.input, p.row, p.first = input, 0, 0
+	p.input, p.row, p.first, p.waiting = input, 0, 0, false // also after a paste
 	dir, _, isPath := p.path()
 	if !isPath {
 		p.listed, p.names, p.listErr = "", nil, nil
@@ -339,6 +363,8 @@ func (p Picker) highlight(path string, style lipgloss.Style) string {
 func (p Picker) footer() string {
 	_, _, isPath := p.path()
 	switch {
+	case p.message != "":
+		return alert.Render(ansi.Truncate(p.message, p.width, "…"))
 	case isPath && p.listErr != nil:
 		return alert.Render(ansi.Truncate(text.Clean(p.listErr.Error()), p.width, "…"))
 	case !isPath && p.err != nil:
