@@ -175,3 +175,19 @@ func TestPastIsLimited(t *testing.T) {
 		t.Errorf("found %d cards, more: %v", len(f.Cards), f.More)
 	}
 }
+
+func TestDirs(t *testing.T) {
+	h := newHome(t)
+	h.write("a/file", "")
+	h.write("b/file", "")
+	a, b := filepath.Join(h.dir, "a"), filepath.Join(h.dir, "b")
+	h.session("1", 30, b)
+	h.session("2", 3, a)
+	h.session("3", 2, b)
+	h.session("4", 1, filepath.Join(h.dir, "gone"))
+	h.session("5", 1, filepath.Join(a, "file"))
+	h.archive("3")
+	if got, err := Dirs(context.Background(), h.files); err != nil || !slices.Equal(got, []string{b, a}) {
+		t.Errorf("got %q, %v", got, err)
+	}
+}

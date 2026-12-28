@@ -213,8 +213,7 @@ func (m Model) renderSearch() string {
 	return strings.Join(append(lines, m.footer()), "\n")
 }
 
-// searchHeader shows the words, of which the end matters most, and the position
-// in the list.
+// searchHeader shows the words and the position in the list.
 func (m Model) searchHeader(count int) string {
 	position := ""
 	switch {
@@ -226,15 +225,20 @@ func (m Model) searchHeader(count int) string {
 			position += "+"
 		}
 	}
-	if len(position)+20 > m.width {
-		position = ""
+	return inputLine("Search: ", m.search.words, position, m.width)
+}
+
+// inputLine shows what the user types, of which the end matters most, and a note
+// on the right if there is room.
+func inputLine(label, input, note string, width int) string {
+	if len(note)+len(label)+12 > width {
+		note = ""
 	}
-	const label = "Search: "
-	words := text.Clean(m.search.words)
-	room := max(0, m.width-lipgloss.Width(position)-len(label)-3)
-	words = skip(words, max(0, lipgloss.Width(words)-room))
-	left := ansi.Truncate(strong.Render(label)+words+"█", m.width, "…")
-	return left + strings.Repeat(" ", max(0, m.width-lipgloss.Width(left)-lipgloss.Width(position))) + dim.Render(position)
+	input = text.Clean(input)
+	room := max(0, width-lipgloss.Width(note)-len(label)-3)
+	input = skip(input, max(0, lipgloss.Width(input)-room))
+	left := ansi.Truncate(strong.Render(label)+input+"█", width, "…")
+	return left + strings.Repeat(" ", max(0, width-lipgloss.Width(left)-lipgloss.Width(note))) + dim.Render(note)
 }
 
 // resultState is what follows the title of a result, on the right.
