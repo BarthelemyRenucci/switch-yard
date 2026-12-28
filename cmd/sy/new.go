@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"syscall"
 
@@ -80,11 +81,15 @@ func attach(ctx context.Context, server tmux.Server, id string, args []string) e
 	return fmt.Errorf("attach to the session: %w", syscall.Exec(bin, append([]string{"tmux"}, args...), server.Env))
 }
 
-// beside starts a session in the directory of the session whose process is pid,
-// and shows it on the client that asked.
+// beside asks for a directory, starts a session there with the environment of
+// the session whose process is pid, and shows it on the client that asked.
 func (s starter) beside(ctx context.Context, pid int, client string) error {
-	dir, env, err := launch.FromProcess(procRoot, pid)
+	current, env, err := launch.FromProcess(procRoot, pid)
 	if err != nil {
+		return err
+	}
+	dir, err := pickDir(ctx, s.files, current)
+	if err != nil || dir == "" {
 		return err
 	}
 	server, id, err := s.start(ctx, options{dir: dir, env: env, width: 80, height: 24})
@@ -142,6 +147,11 @@ func (s starter) pickAccount(ctx context.Context, dir string) (string, error) {
 	}
 	if ok {
 		return strconv.Itoa(mapped.Number), nil
+	}
+	// Like claude-swap, follow links: the mapping of the repository that holds the
+	// link must not change.
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
 	}
 	project := repo.Root(dir)
 	chosen, err := launch.Choose(ctx, os.Stdin, s.stdout, accounts, project, true)

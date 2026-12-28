@@ -2,9 +2,11 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -331,6 +333,8 @@ func TestNewSessionBeside(t *testing.T) {
 	w.eventually("attached", func() bool { return len(w.shown()) == 2 })
 	client := w.outer("display-message", "-p", "-t", term, "#{pane_tty}")
 	w.outer("send-keys", "-t", term, "C-x", "C-f")
+	w.eventually("directories", func() bool { return strings.Contains(w.screen(term), "(here)") })
+	w.outer("send-keys", "-t", term, "Enter")
 	w.eventually("question", func() bool { return strings.Contains(w.screen(term), "Account number:") })
 	w.outer("send-keys", "-t", term, "2", "Enter")
 	w.eventually("second question", func() bool { return strings.Contains(w.screen(term), "Always use it") })
@@ -361,6 +365,97 @@ func TestNewSessionBeside(t *testing.T) {
 	w.eventually("the new session is shown", func() bool { return w.shown()[client] == "$1" })
 	if got := w.shown()[other]; got != "$0" {
 		t.Errorf("the other terminal moved to %q", got)
+	}
+}
+
+func TestNewSessionInAnotherDirectory(t *testing.T) {
+	w := newWorld(t)
+	w.write("work/past one/file", "")
+	w.write("work/never used/file", "")
+	if err := os.Symlink(filepath.Join(w.home, "work/never used"), filepath.Join(w.home, "work/link")); err != nil {
+		t.Fatal(err)
+	}
+	past := filepath.Join(w.home, "work/past one")
+	w.write(".claude/projects/p/old.jsonl", fmt.Sprintf(
+		`{"type":"user","cwd":%q,"timestamp":"2026-01-01T00:00:00Z","message":{"content":"ask"}}`+"\n", past))
+	w.write(".local/share/claude-swap/mappings.json",
+		fmt.Sprintf(`{"mappings":{%q:{"email":"b@example.com","organizationUuid":""}}}`, w.home+"/work"))
+	term := w.terminal(w.home, nil, "-a", "1")
+	w.started(1)
+	w.eventually("attached", func() bool { return len(w.shown()) == 1 })
+	ask := func() {
+		t.Helper()
+		w.outer("send-keys", "-t", term, "C-x", "C-f")
+		w.eventually("directories", func() bool { return strings.Contains(w.screen(term), "~/work/past one") })
+	}
+	// The border goes last: until then, the popup would take the next keys.
+	closed := func() bool { return !strings.Contains(w.screen(term), "┌") }
+
+	ask()
+	w.outer("send-keys", "-t", term, "C-g")
+	w.eventually("closed", closed)
+	if n := len(w.sessions()); n != 1 {
+		t.Fatalf("cancelling left %d sessions", n)
+	}
+
+	count := func(dir string) int { return strings.Count(strings.Join(w.logs("pwd."), ""), dir+"\n") }
+	ask()
+	w.outer("send-keys", "-t", term, "past", "Enter")
+	w.started(2)
+	if count(past) != 1 {
+		t.Errorf("got %q", w.logs("pwd."))
+	}
+	w.eventually("shown", func() bool { return closed() && slices.Contains(slices.Collect(maps.Values(w.shown())), "$1") })
+
+	ask()
+	w.outer("send-keys", "-t", term, "~/work/li", "Enter")
+	w.started(3)
+	if count(filepath.Join(w.home, "work/link")) != 1 && count(filepath.Join(w.home, "work/never used")) != 1 {
+		t.Errorf("got %q", w.logs("pwd."))
+	}
+}
+
+// The account is remembered for the repository a link leads to, not for the one
+// that holds the link.
+func TestNewSessionThroughALink(t *testing.T) {
+	w := newWorld(t)
+	w.write("other/.git/HEAD", "")
+	w.write("other/sub/file", "")
+	if err := os.Symlink(filepath.Join(w.home, "other/sub"), filepath.Join(w.home, "repo/link")); err != nil {
+		t.Fatal(err)
+	}
+	term := w.terminal(w.home, nil, "-a", "1")
+	w.started(1)
+	w.eventually("attached", func() bool { return len(w.shown()) == 1 })
+	w.outer("send-keys", "-t", term, "C-x", "C-f")
+	w.eventually("directories", func() bool { return strings.Contains(w.screen(term), "(here)") })
+	w.outer("send-keys", "-t", term, "~/repo/link", "Enter")
+	w.eventually("question", func() bool { return strings.Contains(w.screen(term), "Account number:") })
+	w.outer("send-keys", "-t", term, "2", "Enter")
+	w.eventually("second question", func() bool { return strings.Contains(w.screen(term), "Always use it") })
+	w.outer("send-keys", "-t", term, "Enter")
+	w.started(2)
+	if got, want := w.logs("map"), "2|"+w.home+"/other\n"; len(got) != 1 || got[0] != want {
+		t.Errorf("remembered: got %q, want %q", got, want)
+	}
+}
+
+func TestNewSessionWhenTheDirectoryIsGone(t *testing.T) {
+	w := newWorld(t)
+	dir := filepath.Join(w.home, "gone")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	term := w.terminal(dir, nil, "-a", "1")
+	w.started(1)
+	w.eventually("attached", func() bool { return len(w.shown()) == 1 })
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	w.outer("send-keys", "-t", term, "C-x", "C-f")
+	w.eventually("nothing to propose", func() bool { return strings.Contains(w.screen(term), "No known directory") })
+	if screen := w.screen(term); strings.Contains(screen, "(here)") {
+		t.Errorf("got\n%s", screen)
 	}
 }
 

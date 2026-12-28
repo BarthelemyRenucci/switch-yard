@@ -38,7 +38,7 @@ const usage = `usage:
 in a session:
   C-x b                 board of the sessions
   C-x Right, C-x Left   next, previous session
-  C-x C-f               new session in the same directory
+  C-x C-f               new session, in a directory to choose
   C-x k                 end the session and archive it
   C-x C-c               leave the session running (detach)
   C-x C-x               send C-x to Claude Code

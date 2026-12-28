@@ -36,7 +36,7 @@ source <(sy completion bash)
 ## A day with it
 
 1. Run `sy` instead of `claude` in a project. With several accounts, it asks which one to use and can remember it for this directory.
-2. Do the same in other projects, or press `C-x C-f` for another session in the same one.
+2. Do the same in other projects, or press `C-x C-f` in a session: it proposes the same directory, then those of your past sessions.
 3. The bar at the bottom says when a session waits for you. Press `C-x b` for the board, then `RET` to join it.
 4. Press `C-x k` when the work is done: after a confirmation, the session ends and goes to the archive. Press `C-x C-c`, or close the terminal, to leave it running.
 5. Weeks later, press `C-s` on the board: a list shows each session on the whole width, with its summary and keywords, or else a prompt. In summaries, what matters most is in bold, and code in blue; `sy summarize <id>` makes an older one again. Type a few words, then press `RET` to take it up where you left it. `sy find` searches from a shell.
@@ -64,10 +64,21 @@ In a session, every shortcut starts with `C-x`, so that those of your terminal k
 |---|---|
 | `C-x b` | Board |
 | `C-x Right`, `C-x Left` | Next, previous session |
-| `C-x C-f` | New session in the same directory |
+| `C-x C-f` | New session, in a directory to choose |
 | `C-x k` | End the session and archive it |
 | `C-x C-c` | Leave, with the session still running |
 | `C-x C-x` | Send `C-x` to Claude Code |
+
+When `C-x C-f` asks for the directory, type a few letters of the name to narrow the list, as in [fzf](https://github.com/junegunn/fzf), or a path from `/` or `~/` to go anywhere else:
+
+| Keys | |
+|---|---|
+| `C-n`, `C-p`, arrows | Move |
+| `RET` | Start the session in the selected directory |
+| `TAB` | Look inside the selected directory |
+| `C-l` | Go to the parent directory |
+| `C-u` | Clear what was typed |
+| `C-g` | Cancel |
 
 On the board:
 

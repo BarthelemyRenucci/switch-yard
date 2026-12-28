@@ -23,6 +23,7 @@ import (
 const (
 	recent        = 7 * 24 * time.Hour // how long a session stays among the done ones
 	pastLimit     = 50                 // cards per column: beyond, searching is faster than scrolling
+	dirSessions   = 2000               // sessions whose directory is proposed for a new one
 	excerptLength = 500                // characters, more than a line can show
 	excerptBefore = 30
 )
@@ -81,6 +82,30 @@ func Search(ctx context.Context, files layout.Layout, words string) board.Found 
 		found.Cards = append(found.Cards, c)
 	}
 	return found
+}
+
+// Dirs updates the index and returns the directories where sessions took place
+// and that still exist, the last used first. They are valid even with an error.
+func Dirs(ctx context.Context, files layout.Layout) ([]string, error) {
+	h, err := openHistory(ctx, files)
+	if err != nil {
+		return nil, err
+	}
+	defer h.Close()
+	sessions, err := h.Find(ctx, store.Query{Limit: dirSessions})
+	var dirs []string
+	seen := map[string]bool{"": true} // unknown
+	for _, v := range sessions {
+		dir := v.Facts.CWD
+		if seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs, errors.Join(h.problems, err)
 }
 
 // history is the index, up to date, and what goes with it.
