@@ -183,6 +183,40 @@ func TestPickerKeepsTheRowThatWasChosen(t *testing.T) {
 	}
 }
 
+// Until the index answers, a better match may be missing.
+func TestPickerWaitsForTheIndex(t *testing.T) {
+	d := newPicker(t).press("rpo", "enter")
+	if d.quit {
+		t.Fatalf("chose %q too early", d.p.Chosen())
+	}
+	if d.answer(); !d.quit || d.p.Chosen() != "/home/me/repo/app" {
+		t.Errorf("the same directory is still first: chose %q", d.p.Chosen())
+	}
+
+	better := knownMsg{dirs: []string{"/srv/rpo"}}
+	d = newPicker(t).press("rpo", "enter")
+	d.send(better)
+	if d.quit || d.p.selected() != "/srv/rpo" || !strings.Contains(d.p.render(), "press RET again") {
+		t.Errorf("another directory took its place:\n%s", d.p.render())
+	}
+	if d.press("enter"); !d.quit || d.p.Chosen() != "/srv/rpo" {
+		t.Errorf("chose %q", d.p.Chosen())
+	}
+
+	for name, change := range map[string]func(*pickerDriver){
+		"key":   func(d *pickerDriver) { d.press(" ") },
+		"paste": func(d *pickerDriver) { d.send(tea.PasteMsg{Content: " "}) },
+	} {
+		d = newPicker(t).press("rpo", "enter")
+		if change(d); d.answer().quit {
+			t.Errorf("%s: RET was for other words", name)
+		}
+	}
+	if d = newPicker(t).press("~/repo/site", "enter"); d.p.Chosen() != "/home/me/repo/site" {
+		t.Error("a path does not depend on the index")
+	}
+}
+
 func TestPickerScreen(t *testing.T) {
 	d := newPicker(t)
 	if screen := d.p.render(); !strings.Contains(screen, "searching…") {

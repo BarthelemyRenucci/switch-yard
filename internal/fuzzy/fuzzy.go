@@ -17,7 +17,7 @@ var _ = algo.Init("path")
 type Match struct {
 	Positions []int // of the matching characters, in order, counted in runes
 	score     int
-	inName    int // words found in the last element
+	inName    int // words found in the last element, twice if they are all of it
 }
 
 // Find looks for the letters of each word, in order but not always side by side.
@@ -34,6 +34,9 @@ func Find(path, words string) (m Match, ok bool) {
 		m.score += result.Score
 		if result.Start >= name {
 			m.inName++
+		}
+		if strings.EqualFold(path[strings.LastIndex(path, "/")+1:], word) {
+			m.inName++ // or else a longer name would be as good
 		}
 		if positions != nil {
 			m.Positions = append(m.Positions, *positions...)

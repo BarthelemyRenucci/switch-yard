@@ -30,6 +30,7 @@ func TestCompare(t *testing.T) {
 		{"app", "~/repo/app", "~/a/pretty/place"},       // together
 		{"sy", "~/repo/switch-yard", "~/repo/easy"},     // starts of words
 		{"app", "~/repo/app", "~/repo/app/worktrees/x"}, // the name
+		{"APP", "~/repo/app", "~/repo/app-2"},           // all of it
 	} {
 		better, ok1 := Find(tt.better, tt.words)
 		worse, ok2 := Find(tt.worse, tt.words)
