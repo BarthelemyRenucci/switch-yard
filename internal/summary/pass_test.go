@@ -337,6 +337,42 @@ func TestRunningSessionsAreLeftOut(t *testing.T) {
 	}
 }
 
+func TestSessionsIdleForLongAreSummarized(t *testing.T) {
+	status := func(status string, ago time.Duration) string {
+		return fmt.Sprintf(`,"status":%q,"statusUpdatedAt":%d`, status, time.Now().Add(-ago).UnixMilli())
+	}
+	const long = 4*time.Hour + time.Minute
+	for name, tt := range map[string]struct{ more, want string }{
+		"idle for long":  {status("idle", long), "a1"},
+		"idle lately":    {status("idle", 4*time.Hour-time.Minute), ""},
+		"busy for long":  {status("busy", long), ""},
+		"waits for long": {status("waiting", long), ""},
+		"unknown time":   {`,"status":"idle"`, ""},
+		"a script":       {status("idle", long) + `,"entrypoint":"sdk-cli"`, ""},
+		"container":      {status("idle", long) + `,"pidDomain":"linux:other:pid:[1]"`, ""},
+	} {
+		o := newOffice(t)
+		all := o.sessions("a1")
+		o.running("a1", tt.more)
+		if jobs := o.selected(all); names(jobs) != tt.want {
+			t.Errorf("%s: selected %q, want %q", name, names(jobs), tt.want)
+		}
+	}
+
+	o := newOffice(t)
+	all := o.sessions("a1")
+	o.running("a1", status("idle", long))
+	jobs := o.selected(all)
+	o.running("a1", status("busy", 0)) // the user is back
+	if err := o.pass.Run(t.Context(), jobs); err != nil || len(o.asked) != 0 {
+		t.Errorf("asked %q, %v", o.asked, err)
+	}
+	o.running("a1", status("idle", long))
+	if err := o.pass.Run(t.Context(), jobs); err != nil || !slices.Equal(o.asked, []string{"a:a1"}) {
+		t.Errorf("asked %q, %v", o.asked, err)
+	}
+}
+
 func TestAutomaticPassStopsWhenTurnedOff(t *testing.T) {
 	o := newOffice(t)
 	o.pass.Auto = true

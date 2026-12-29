@@ -56,7 +56,7 @@ The bar on the left has the color of the account, and the dot that of the reposi
 | `sy resume <id>` | Resume a session |
 | `sy attach <id>` | Show a background session of Claude Code |
 | `sy summarize` | Summarize past sessions, after telling how many calls it takes |
-| `sy summarize -auto on` | Summarize sessions some ten minutes after they end, while a board is open |
+| `sy summarize -auto on` | Summarize sessions some ten minutes after they end, or once they have been idle for four hours, while a board is open |
 
 In a session, every shortcut starts with `C-x`, so that those of your terminal keep working:
 

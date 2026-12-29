@@ -4,6 +4,7 @@ package overview
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/BarthelemyRenucci/switch-yard/internal/account"
 	"github.com/BarthelemyRenucci/switch-yard/internal/layout"
@@ -46,6 +47,23 @@ func (o Overview) Shown(s Session) (job Session, ok bool) {
 		}
 	}
 	return job, false
+}
+
+// IdleSince returns when a session that runs here became idle. ok is false when
+// it is not idle, or when that is not certain.
+func (o Overview) IdleSince(id string) (since time.Time, ok bool) {
+	for _, s := range o.Sessions {
+		if s.ID != id {
+			continue
+		}
+		if s.Status != session.StatusIdle || s.StatusSince.IsZero() {
+			return time.Time{}, false
+		}
+		if s.StatusSince.After(since) { // the same session may be opened twice
+			since = s.StatusSince
+		}
+	}
+	return since, !since.IsZero()
 }
 
 // Read takes a new overview.

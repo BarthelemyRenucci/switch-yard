@@ -17,6 +17,7 @@ import (
 
 	"github.com/BarthelemyRenucci/switch-yard/internal/account"
 	"github.com/BarthelemyRenucci/switch-yard/internal/command"
+	"github.com/BarthelemyRenucci/switch-yard/internal/index"
 	"github.com/BarthelemyRenucci/switch-yard/internal/launch"
 	"github.com/BarthelemyRenucci/switch-yard/internal/store"
 	"github.com/BarthelemyRenucci/switch-yard/internal/summary"
@@ -191,7 +192,8 @@ func usageLimit(ctx context.Context, history *store.Store) (int64, error) {
 	return limit, err
 }
 
-// summarizeNew summarizes what ended since automatic summaries were turned on.
+// summarizeNew summarizes what ended, or was left idle, since automatic summaries
+// were turned on.
 // Nobody sees its errors, which are noted in the index.
 func (s starter) summarizeNew(ctx context.Context) error {
 	history, err := store.Open(ctx, s.files.Index())
@@ -211,6 +213,10 @@ func (s starter) summarizeNew(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
+	// The board that starts this may close before it has updated the index.
+	if _, err := index.Update(ctx, history, s.files.Projects()); err != nil {
+		s.warn(err) // the others can be summarized all the same
+	}
 	chosen, err := history.ToSummarize(ctx, time.Unix(since, 0), time.Now().Add(-settled), false)
 	if err != nil || len(chosen) == 0 {
 		return err

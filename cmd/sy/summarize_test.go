@@ -216,6 +216,20 @@ func TestAutomaticSummaries(t *testing.T) {
 	}
 }
 
+// The board may close before it has indexed what has just ended.
+func TestAutomaticSummariesUpdateTheIndex(t *testing.T) {
+	w := newWorld(t)
+	w.answers()
+	if out, code := w.sy("", "index"); code != 0 {
+		t.Fatal(out)
+	}
+	setAutoSince(t, w.home+"/.local/share/switch-yard/index.db", 1)
+	w.past("new", w.home, "u1")
+	if out, code := w.sy("", "_summarize"); code != 0 || w.asked() != "1 ask new\n" {
+		t.Errorf("got %d:\n%s\n%s", code, out, w.asked())
+	}
+}
+
 func TestTurningAutomaticSummariesOffStopsThem(t *testing.T) {
 	w := newWorld(t)
 	w.answers()

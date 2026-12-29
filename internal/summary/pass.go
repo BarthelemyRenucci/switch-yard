@@ -27,6 +27,8 @@ const (
 	pause = time.Hour
 	// usageEvery is how long claude-swap answers from its cache.
 	usageEvery = 3 * time.Minute
+	// idleEnough is how long a session that runs must be idle to be summarized.
+	idleEnough = 4 * time.Hour
 )
 
 // Job is a session to summarize.
@@ -80,9 +82,18 @@ func owner(o overview.Overview, v store.Session) (account.Account, bool) {
 	return a, ok && v.Facts.Owner.AccountUUID != ""
 }
 
-func runs(o overview.Overview, id string) bool {
-	_, elsewhere := o.Elsewhere[id]
-	return o.Running[id] || elsewhere
+// inUse reports whether a session runs and may soon change. One that has been
+// idle for long is likely to stay as it is; if it goes on, its summary is made
+// again later.
+func inUse(o overview.Overview, id string) bool {
+	if _, elsewhere := o.Elsewhere[id]; elsewhere {
+		return true
+	}
+	if !o.Running[id] {
+		return false
+	}
+	since, idle := o.IdleSince(id)
+	return !idle || time.Since(since) < idleEnough
 }
 
 // Select keeps the sessions that can be summarized now, and gives notice of the
@@ -112,7 +123,7 @@ func (p *Pass) Select(ctx context.Context, sessions []store.Session, again bool)
 		case seen[v.ID]:
 		case !known:
 			unknown++
-		case runs(o, v.ID):
+		case inUse(o, v.ID):
 			live++
 		case !paused[key(a)]:
 			jobs = append(jobs, Job{Session: v, Account: a, Again: again})
@@ -252,7 +263,7 @@ func (p *Pass) ready(ctx context.Context, j Job) (c call, ok bool) {
 	switch {
 	case p.givenUp[key(j.Account)]:
 		return c, false
-	case runs(o, j.ID):
+	case inUse(o, j.ID):
 		p.Notice(fmt.Errorf("%s left out: it is running", j.ID))
 		return c, false
 	case !known:
