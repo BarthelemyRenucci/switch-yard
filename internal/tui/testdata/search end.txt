@@ -13,4 +13,4 @@ Search: log█                                                                  
 █ A summary that takes some room. A summary that takes some room. A summary that takes some room. A summary that takes  
 █ some room. A summary that takes some room. A summary that takes some room. A summary that takes some room. A summary… 
 █ alpha · beta · 日本語                                                                                                 
-RET open  C-n/C-p move  C-g back to the board
+RET open  C-n/C-p move  C-x C-f new  C-g back to the board

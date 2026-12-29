@@ -43,6 +43,8 @@ type driver struct {
 	joined []int
 	opened []string // IDs of ended sessions
 	quit   bool
+	begun  int // sessions asked for with C-x C-f
+	begins Joined
 
 	past       []board.Card
 	reads      int // of the past
@@ -76,6 +78,10 @@ func newDriver(t *testing.T, current int, cards ...board.Card) *driver {
 				}
 				return Joined{Quit: true}
 			}
+		},
+		New: func() tea.Cmd {
+			d.begun++
+			return func() tea.Msg { return d.begins }
 		},
 		Archive: func(id string, archived bool) error {
 			d.archived = append(d.archived, fmt.Sprint(id, " ", archived))
@@ -232,6 +238,26 @@ func TestJoin(t *testing.T) {
 	}
 	if d.press("C-n"); strings.Contains(d.m.render(), "outside sy") {
 		t.Error("the message must go away")
+	}
+}
+
+func TestNewSession(t *testing.T) {
+	cards := []board.Card{card(1, running, ""), card(2, waiting, "")}
+	for _, before := range [][]string{nil, {"C-s"}} {
+		d := newDriver(t, 1, cards...).press(before...)
+		if d.press("C-x", "C-f"); d.begun != 1 || d.quit {
+			t.Errorf("%v: asked %d times, quit %v", before, d.begun, d.quit) // giving up returns to the board
+		}
+		if d.press("C-f", "C-x", "C-n", "C-f"); d.begun != 1 {
+			t.Errorf("%v: C-f alone starts a session", before)
+		}
+		d.begins = Joined{Quit: true}
+		if d.press("C-x", "C-f"); d.begun != 2 || !d.quit {
+			t.Errorf("%v: asked %d times, quit %v", before, d.begun, d.quit)
+		}
+	}
+	if d := newDriver(t, 0).press("C-x", "C-f"); d.begun != 1 {
+		t.Error("an empty board starts no session")
 	}
 }
 

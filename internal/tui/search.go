@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	searchHelp   = "RET open  C-n/C-p move  C-g back to the board"
+	searchHelp   = "RET open  C-n/C-p move  C-x C-f new  C-g back to the board"
 	resultLines  = 2 // at most, for the summary of a result
 	searchSpaced = 8 // screen height from which a blank line follows the words
 )

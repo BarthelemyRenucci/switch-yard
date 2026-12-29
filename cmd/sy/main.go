@@ -42,6 +42,8 @@ in a session:
   C-x k                 end the session and archive it
   C-x C-c               leave the session running (detach)
   C-x C-x               send C-x to Claude Code
+
+on the board, C-x C-f does the same
 `
 
 const procRoot = "/proc"
@@ -90,6 +92,7 @@ func printable(err error) string {
 var (
 	errUsage    = errors.New("usage")
 	errReported = errors.New("already reported")
+	errGaveUp   = fmt.Errorf("no directory chosen: %w", errReported)
 )
 
 func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -184,6 +187,19 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		}
 		return popupBoard(ctx, files, pid, args[2])
 	case len(args) == 3 && name == "_new":
+		pid, err := strconv.Atoi(args[1])
+		if err != nil {
+			return errUsage
+		}
+		if err := starter.beside(ctx, pid, args[2]); !errors.Is(err, errGaveUp) {
+			return err
+		}
+		return nil // or else tmux would keep the popup open
+
+	// The board tells from the exit status whether the user gave up.
+	case len(args) == 1 && name == "_new_from_board":
+		return starter.fromBoard(ctx)
+	case len(args) == 3 && name == "_new_from_board":
 		pid, err := strconv.Atoi(args[1])
 		if err != nil {
 			return errUsage

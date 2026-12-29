@@ -415,6 +415,58 @@ func TestNewSessionInAnotherDirectory(t *testing.T) {
 	}
 }
 
+func TestNewSessionFromTheBoard(t *testing.T) {
+	w := newWorld(t)
+	w.write(".local/share/claude-swap/mappings.json",
+		fmt.Sprintf(`{"mappings":{%q:{"email":"b@example.com","organizationUuid":""}}}`, w.home))
+	term := w.terminal(w.home+"/repo", nil, "board")
+	shows := func(text string) func() bool {
+		return func() bool { return strings.Contains(w.screen(term), text) }
+	}
+	ask := func() {
+		t.Helper()
+		w.outer("send-keys", "-t", term, "C-x", "C-f")
+		w.eventually("directories", func() bool { return shows("New session in:")() && shows("~/repo  (here)")() })
+	}
+	w.eventually("empty board", shows("No live session"))
+	ask()
+	w.outer("send-keys", "-t", term, "C-g")
+	w.eventually("back on the board", shows("No live session"))
+	ask()
+	w.outer("send-keys", "-t", term, "Enter")
+	w.started(1)
+	w.eventually("attached in place", func() bool { return len(w.shown()) == 1 && shows("repo │ 2 b@example.com")() })
+
+	// The same from the board over a session.
+	w.outer("send-keys", "-t", term, "C-x", "b")
+	w.eventually("board", shows("NEEDS YOU 1"))
+	ask()
+	w.outer("send-keys", "-t", term, "C-g")
+	w.eventually("the board is still there", shows("NEEDS YOU 1"))
+	if n := len(w.sessions()); n != 1 {
+		t.Fatalf("cancelling left %d sessions", n)
+	}
+	ask()
+	w.outer("send-keys", "-t", term, "Enter")
+	w.started(2)
+	// The border goes last: until then, the popup would take the next keys.
+	w.eventually("the new session is shown", func() bool {
+		return slices.Contains(slices.Collect(maps.Values(w.shown())), "$1") && !shows("┌")()
+	})
+	w.outer("send-keys", "-t", term, "C-x", "C-c")
+	w.eventually("back on the standing board", func() bool { return len(w.shown()) == 0 && shows("NEEDS YOU 2")() })
+}
+
+// The window of a session that failed can start another one too.
+func TestNewSessionBesideAFailedOne(t *testing.T) {
+	w := newWorld(t)
+	term := w.terminal(w.home, nil, "-a", "9")
+	w.eventually("failure", func() bool { return strings.Contains(w.screen(term), "no such account") })
+	_, _ = w.try("tmux", "-S", w.socket("switch-yard"), "set-option", "-g", "assume-paste-time", "0")
+	w.outer("send-keys", "-t", term, "C-x", "C-f")
+	w.eventually("the picker", func() bool { return strings.Contains(w.screen(term), "New session in:") })
+}
+
 // The account is remembered for the repository a link leads to, not for the one
 // that holds the link.
 func TestNewSessionThroughALink(t *testing.T) {

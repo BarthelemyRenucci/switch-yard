@@ -28,11 +28,13 @@ type Actions struct {
 	Past    func(live []string) board.Past
 	Search  func(words string) board.Found
 	Open    func(board.Card) tea.Cmd             // joins or resumes, then sends Joined
+	New     func() tea.Cmd                       // asks for a directory, starts a session there, then sends Joined
 	Archive func(id string, archived bool) error // of an ended session
 	Limits  func() board.Limits
 }
 
-// Joined reports the outcome of opening a session.
+// Joined reports the outcome of opening a session. It is empty when the user gave
+// up.
 type Joined struct {
 	Err  error
 	Quit bool // the board has done its job
@@ -58,6 +60,7 @@ type Model struct {
 	search   search
 	limits   limits
 	message  string
+	prefix   bool  // whether C-x was just pressed
 	first    []int // first visible row of each of board.Columns
 	slide    slide
 	width    int
@@ -203,6 +206,14 @@ func (m Model) refreshEnded() tea.Cmd {
 
 func (m Model) press(key tea.KeyPressMsg) (Model, tea.Cmd) {
 	m.message, m.lost, m.search.opening = "", "", ""
+	prefix := m.prefix
+	m.prefix = key.String() == "ctrl+x"
+	if m.prefix {
+		return m, nil
+	}
+	if prefix && key.String() == "ctrl+f" { // as in a session
+		return m, m.do.New()
+	}
 	if m.search.on {
 		return m.pressInSearch(key)
 	}

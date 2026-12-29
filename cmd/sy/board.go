@@ -45,7 +45,7 @@ func popupBoard(ctx context.Context, files layout.Layout, pid int, client string
 			return resumeCommand(ctx, server, true, c.ID, strconv.Itoa(pid), client)
 		}
 		return func() tea.Msg { return tui.Joined{Err: joinError(server.Show(ctx, client, c.TmuxID)), Quit: true} }
-	})
+	}, func() tea.Cmd { return newCommand(ctx, server, true, strconv.Itoa(pid), client) })
 }
 
 // standingBoard runs the board in this terminal. A session opens in its place,
@@ -66,7 +66,7 @@ func standingBoard(ctx context.Context, files layout.Layout) error {
 		return foreground(ctx, env, "tmux", server.AttachFromBoard(c.TmuxID), func(err error, _ string) tea.Msg {
 			return tui.Joined{Err: joinError(err)}
 		})
-	})
+	}, func() tea.Cmd { return newCommand(ctx, server, false) })
 }
 
 // resumeCommand resumes a session in a process of its own: it may ask for the
@@ -74,6 +74,20 @@ func standingBoard(ctx context.Context, files layout.Layout) error {
 func resumeCommand(ctx context.Context, server tmux.Server, quit bool, args ...string) tea.Cmd {
 	return foreground(ctx, server.Env, server.Self, append([]string{"_resume"}, args...), func(err error, output string) tea.Msg {
 		if err != nil {
+			err = resumeError(output)
+		}
+		return tui.Joined{Err: err, Quit: quit}
+	})
+}
+
+// newCommand asks for a directory and starts a session there, in a process of its
+// own, which may ask for the account and then becomes the tmux client.
+func newCommand(ctx context.Context, server tmux.Server, quit bool, args ...string) tea.Cmd {
+	return foreground(ctx, server.Env, server.Self, append([]string{"_new_from_board"}, args...), func(err error, output string) tea.Msg {
+		switch {
+		case err != nil && output == "": // the user gave up
+			return tui.Joined{}
+		case err != nil:
 			err = resumeError(output)
 		}
 		return tui.Joined{Err: err, Quit: quit}
@@ -114,12 +128,13 @@ func joinError(err error) error {
 	return errors.New("this session cannot be opened; it may have ended")
 }
 
-func runBoard(ctx context.Context, files layout.Layout, server tmux.Server, current int, open func(board.Card) tea.Cmd) error {
+func runBoard(ctx context.Context, files layout.Layout, server tmux.Server, current int, open func(board.Card) tea.Cmd, begin func() tea.Cmd) error {
 	do := tui.Actions{
 		Live:    func() board.Snapshot { return feed.Live(ctx, files, server, procRoot) },
 		Past:    func(live []string) board.Past { return feed.Past(ctx, files, live) },
 		Search:  func(words string) board.Found { return feed.Search(ctx, files, words) },
 		Open:    open,
+		New:     begin,
 		Archive: func(id string, archived bool) error { return archive(ctx, files, id, archived) },
 		Limits: func() board.Limits {
 			out, err := listAccounts(ctx, server.Env)

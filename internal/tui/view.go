@@ -19,7 +19,7 @@ const (
 	cardLines    = 4
 	cardHeight   = cardLines + 1 // with the blank line below
 	columnWidth  = 22            // at least; with less room, some columns are hidden
-	help         = "RET open  a archive  u limits  C-s search  C-g close  C-n/C-p/C-f/C-b move"
+	help         = "RET open  a archive  u limits  C-s search  C-g close  C-x C-f new  arrows move"
 	summaryLines = 3
 	summaryFrom  = 20 // screen height; below, the cards need the room
 	emptyMessage = "No live session. Run sy in a project to start one."

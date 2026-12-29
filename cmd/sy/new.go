@@ -82,21 +82,50 @@ func attach(ctx context.Context, server tmux.Server, id string, args []string) e
 }
 
 // beside asks for a directory, starts a session there with the environment of
-// the session whose process is pid, and shows it on the client that asked.
+// the session whose process is pid, and shows it on the client that asked. It
+// returns errGaveUp when the user chooses no directory.
 func (s starter) beside(ctx context.Context, pid int, client string) error {
 	current, env, err := launch.FromProcess(procRoot, pid)
+	if err != nil { // it has just ended, or failed
+		current, env = "", launch.CleanEnv(os.Environ())
+	}
+	dir, err := pickDir(ctx, s.files, current)
 	if err != nil {
 		return err
 	}
-	dir, err := pickDir(ctx, s.files, current)
-	if err != nil || dir == "" {
-		return err
+	if dir == "" {
+		return errGaveUp
 	}
 	server, id, err := s.start(ctx, options{dir: dir, env: env, width: 80, height: 24})
 	if err != nil {
 		return err
 	}
 	return server.Show(ctx, client, id)
+}
+
+// fromBoard asks for a directory and starts a session there, in the terminal of
+// the board, which returns when the session ends. It returns errGaveUp likewise.
+func (s starter) fromBoard(ctx context.Context) error {
+	width, height, err := terminalSize()
+	if err != nil {
+		return err
+	}
+	current, err := os.Getwd()
+	if err != nil {
+		current = "" // deleted under the board
+	}
+	dir, err := pickDir(ctx, s.files, current)
+	if err != nil {
+		return err
+	}
+	if dir == "" {
+		return errGaveUp
+	}
+	server, id, err := s.start(ctx, options{dir: dir, env: launch.CleanEnv(os.Environ()), width: width, height: height})
+	if err != nil {
+		return err
+	}
+	return attach(ctx, server, id, server.AttachFromBoard(id))
 }
 
 func (s starter) start(ctx context.Context, o options) (server tmux.Server, id string, err error) {
