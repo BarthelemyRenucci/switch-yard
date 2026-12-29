@@ -43,6 +43,12 @@ func TestAutomated(t *testing.T) {
 	}
 }
 
+func TestSpareIsAutomated(t *testing.T) {
+	if !(Live{Kind: "bg", Entrypoint: "cli", Job: "j", Spare: true}).Automated() {
+		t.Error("a process that Claude Code keeps ready is no session of the user")
+	}
+}
+
 func TestEndedColumn(t *testing.T) {
 	if got := EndedColumn(false); got != ColumnDone {
 		t.Errorf("not archived: got %v", got)

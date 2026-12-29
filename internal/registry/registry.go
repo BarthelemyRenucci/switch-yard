@@ -43,6 +43,8 @@ type entry struct {
 	WaitingFor string `json:"waitingFor"`
 	Kind       string `json:"kind"`
 	JobID      string `json:"jobId"`
+	Parked     string `json:"parkedJobId"`
+	Spare      bool   `json:"spare"`
 	Entrypoint string `json:"entrypoint"`
 	StartedAt  int64  `json:"startedAt"` // Unix milliseconds
 	StatusAt   int64  `json:"statusUpdatedAt"`
@@ -187,6 +189,8 @@ func (r Reader) readEntry(path string, pid int) (s session.Live, found finding, 
 		WaitingFor: e.WaitingFor,
 		Kind:       e.Kind,
 		Job:        e.JobID,
+		Parked:     e.Parked,
+		Spare:      e.Spare,
 		Entrypoint: e.Entrypoint,
 		StartedAt:  time.UnixMilli(e.StartedAt),
 	}

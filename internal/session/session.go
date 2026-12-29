@@ -36,6 +36,10 @@ type Live struct {
 	WaitingFor string // what the user must provide; set only while waiting
 	Kind       string // how the process runs, e.g. interactive, bg or daemon
 	Job        string // for bg, what claude attach takes
+	// Parked is the job that the terminal of this session shows instead of it, once
+	// the user has moved the conversation to the background; empty otherwise.
+	Parked     string
+	Spare      bool   // started ahead of time by Claude Code, and not used yet
 	Entrypoint string // what started it, e.g. cli or sdk-cli
 	StartedAt  time.Time
 	// StatusSince is when Status last changed, or zero when unknown.
@@ -48,11 +52,11 @@ type Live struct {
 func (l Live) Background() bool { return l.Kind == "bg" && l.Job != "" }
 
 // Automated reports whether no one is meant to interact with the session: a
-// script using `claude -p` or the SDK, or a Claude Code service process. The
-// board leaves these out. Unknown values count as interactive, so that a new
+// script using `claude -p` or the SDK, a Claude Code service process, or one that
+// it keeps ready for later. The board leaves these out. Unknown values count as interactive, so that a new
 // kind of session shows up instead of vanishing.
 func (l Live) Automated() bool {
-	return strings.HasPrefix(l.Entrypoint, "sdk-") || l.Kind == "daemon" || l.Kind == "daemon-worker"
+	return l.Spare || strings.HasPrefix(l.Entrypoint, "sdk-") || l.Kind == "daemon" || l.Kind == "daemon-worker"
 }
 
 // Column is a board column.

@@ -98,7 +98,7 @@ On the board:
 - Its index is `switch-yard/index.db` in `$XDG_DATA_HOME`, or else in `~/.local/share`, readable by you only. It holds your prompts. Deleting it loses the archive, the summaries and the settings, and the sessions whose transcript Claude Code has deleted; the rest is rebuilt.
 - A session is resumed with the account that opened it. If that account is unknown, `sy` asks.
 - Summaries are off until you ask for them. The extract of a session, at most a few pages, is sent with the account of that session. Do not change the default login (`cswap switch`) while summaries are made: a call that starts at that moment may use the new one. `sy` cannot prevent it, but notices it and stops. An account above 80 % of its quota is left alone; change that with `sy summarize -max-usage 50`.
-- Sessions started outside `sy` are on the board, but only their own terminal can show them. `sy attach <id>` shows those that run in the background of Claude Code; `RET` gives their ID.
+- Sessions started outside `sy` are on the board, but only their own terminal can show them. `sy attach <id>` shows those that run in the background of Claude Code; `RET` gives their ID. A conversation that you move to the background stays on one card as long as its terminal shows it.
 - The session registry and the transcripts of Claude Code are not a public interface. An update may break `sy`: run `sy doctor` first.
 
 ## Develop

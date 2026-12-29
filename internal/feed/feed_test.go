@@ -144,3 +144,35 @@ func TestBackgroundSessions(t *testing.T) {
 		}
 	}
 }
+
+// Once a conversation is moved to the background, its terminal shows the job:
+// both are one card, which can be joined and tells the state of the job.
+func TestParkedSession(t *testing.T) {
+	parent, job := live(1, session.StatusIdle, 1), live(2, session.StatusWaiting, 5)
+	parent.ID, parent.Kind, parent.Parked, parent.ConfigDir = "parent", "interactive", "j", "/a"
+	job.ID, job.Kind, job.Job, job.ConfigDir = "job", "bg", "j", "/a"
+	panes := []tmux.Pane{{PID: 1, SessionID: "$1"}}
+	show := func(sessions ...overview.Session) []board.Card {
+		return cards(overview.Overview{Sessions: sessions}, panes, true, at(9))
+	}
+
+	for _, order := range [][]overview.Session{{parent, job}, {job, parent}} {
+		got := show(order...)
+		if len(got) != 1 {
+			t.Fatalf("got %d cards: %+v", len(got), got)
+		}
+		if c := got[0]; c.ID != "parent" || c.PID != 1 || c.TmuxID != "$1" || c.External || c.Job != "" ||
+			c.Title != "t2 " || c.Column != session.ColumnWaiting || c.Detail != "x y" || !c.Since.Equal(at(6)) || !c.Started.Equal(at(1)) {
+			t.Errorf("got %+v", c)
+		}
+	}
+
+	if got := show(parent); len(got) != 1 || got[0].Title != "t1 " || got[0].Column != session.ColumnIdle {
+		t.Errorf("the job has ended: got %+v", got)
+	}
+	elsewhere := job
+	elsewhere.ConfigDir = "/b"
+	if got := show(parent, elsewhere); len(got) != 2 {
+		t.Errorf("a job of another directory is hidden: got %+v", got)
+	}
+}
