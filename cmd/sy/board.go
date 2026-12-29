@@ -186,11 +186,13 @@ func archive(ctx context.Context, files layout.Layout, id string, archived bool)
 	return s.Archive(ctx, id, archived)
 }
 
-// archiveProcess archives the session of a process that is about to be ended.
+// archiveProcess archives the session of a process that is about to be ended,
+// with the background session that it shows.
 func archiveProcess(ctx context.Context, files layout.Layout, server tmux.Server, pid int) error {
+	err := endShownJob(ctx, files, pid)
 	c, _ := feed.Live(ctx, files, server, procRoot).Find(pid)
 	if c.ID == "" {
-		return nil // nothing was ever asked there
+		return err // nothing was ever asked there
 	}
-	return archive(ctx, files, c.ID, true)
+	return errors.Join(err, archive(ctx, files, c.ID, true))
 }

@@ -272,6 +272,10 @@ func (m Model) archive() (Model, tea.Cmd) {
 	if !ok {
 		return m, nil
 	}
+	if c.Job != "" {
+		m.message = "in the background: claude stop " + c.Job + " ends it"
+		return m, nil
+	}
 	if !c.Ended() {
 		m.message = "this session is live: C-x k ends and archives it"
 		return m, nil

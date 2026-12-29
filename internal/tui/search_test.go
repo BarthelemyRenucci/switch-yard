@@ -375,4 +375,7 @@ func TestBackgroundSession(t *testing.T) {
 	if d.press("C-n", "enter"); len(d.joined) > 0 || !strings.Contains(d.m.render(), "sy attach 11a3482a") {
 		t.Errorf("got\n%s", d.m.render())
 	}
+	if d.press("a"); len(d.archived) > 0 || !strings.Contains(d.m.render(), "claude stop 11a3482a") {
+		t.Errorf("got\n%s", d.m.render())
+	}
 }

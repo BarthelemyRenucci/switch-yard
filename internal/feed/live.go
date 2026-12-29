@@ -50,15 +50,14 @@ func cards(o overview.Overview, panes []tmux.Pane, panesKnown bool, now time.Tim
 		unregistered[p.PID] = p
 	}
 	for _, s := range o.Sessions {
-		if slices.ContainsFunc(o.Sessions, func(p overview.Session) bool { return shows(p, s) }) {
+		if slices.ContainsFunc(o.Sessions, func(p overview.Session) bool { return p.Shows(s) }) {
 			continue // on the card of the terminal that shows it
 		}
 		pane, inPane := unregistered[s.PID]
 		delete(unregistered, s.PID)
 		// The card keeps the ID of the terminal's own session, which is the one that
 		// ends with it: the job goes on without a terminal.
-		if i := slices.IndexFunc(o.Sessions, func(job overview.Session) bool { return shows(s, job) }); i >= 0 {
-			job := o.Sessions[i]
+		if job, ok := o.Shown(s); ok {
 			s.Name, s.Status, s.WaitingFor, s.StatusSince = job.Name, job.Status, job.WaitingFor, job.StatusSince
 		}
 		column, known := s.Column()
@@ -105,12 +104,6 @@ func cards(o overview.Overview, panes []tmux.Pane, panesKnown bool, now time.Tim
 		return a.PID - b.PID
 	})
 	return all
-}
-
-// shows reports whether the terminal of a session shows a job, to which the user
-// has moved its conversation. Jobs belong to a configuration directory.
-func shows(s, job overview.Session) bool {
-	return s.Parked != "" && job.Background() && job.Job == s.Parked && job.ConfigDir == s.ConfigDir && job.PID != s.PID
 }
 
 // findAccount resolves what the user may give to `sy -a`: a number or an email.

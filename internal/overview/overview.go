@@ -17,6 +17,12 @@ type Session struct {
 	Account *account.Account // nil when claude-swap does not manage the login
 }
 
+// Shows reports whether the terminal of a session shows a job, to which the user
+// has moved its conversation. Jobs belong to a configuration directory.
+func (s Session) Shows(job Session) bool {
+	return s.Parked != "" && job.Background() && job.Job == s.Parked && job.ConfigDir == s.ConfigDir && job.PID != s.PID
+}
+
 // Overview is the state of every account at one point in time. What could be
 // read is valid even when an error is set.
 type Overview struct {
@@ -30,6 +36,16 @@ type Overview struct {
 	Elsewhere   map[string]string // registry file of those that may run elsewhere, by ID
 	// RunningErr is set when a session that runs may be missing from the above.
 	RunningErr error
+}
+
+// Shown returns the job that the terminal of a session shows instead of it.
+func (o Overview) Shown(s Session) (job Session, ok bool) {
+	for _, job := range o.Sessions {
+		if s.Shows(job) {
+			return job, true
+		}
+	}
+	return job, false
 }
 
 // Read takes a new overview.
